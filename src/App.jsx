@@ -89,7 +89,7 @@ const BANK_CANDIDATES = {
 function BankLogo({ bankName, size = 'md' }) {
   const candidates = BANK_CANDIDATES[bankName] || [];
   const [idx, setIdx] = useState(0);
-  const dims = size === 'sm' ? 'w-10 h-10' : 'w-14 h-14';
+  const dims = size === 'sm' ? 'w-20 h-20' : 'w-28 h-28';
 
   useEffect(() => {
     setIdx(0);
