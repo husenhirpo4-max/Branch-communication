@@ -16,7 +16,41 @@ import {
   Users,
 } from 'lucide-react';
 
-const STORAGE_KEY = 'branchfeed_v1_state';
+const STORAGE_KEY = 'branchfeed_v2_state';
+
+const BANKS = [
+  'Abay Bank S.C.',
+  'Addis Bank S.C.',
+  'Ahadu Bank S.C.',
+  'Amhara Bank S.C.',
+  'Anbesa Bank',
+  'Awash Bank S.C.',
+  'Bank of Abyssinia',
+  'Berhan Bank S.C.',
+  'Bunna Bank S.C.',
+  'CBE',
+  'COOP',
+  'Dashen Bank S.C.',
+  'Enat Bank S.C.',
+  'Gadaa Bank S.C.',
+  'Global Bank S.C.',
+  'Goh Betoch Bank S.C.',
+  'Hibret Bank S.C.',
+  'Hijra Bank S.C.',
+  'Nib Bank S.C.',
+  'Omo Bank S.C.',
+  'Oromia Bank S.C.',
+  'Rammis Bank S.C.',
+  'Shabelle Bank S.C.',
+  'Sidama Bank S.C.',
+  'Siinqee Bank S.C.',
+  'Siket Bank S.C.',
+  'Tsedey Bank S.C.',
+  'Tsehay Bank S.C.',
+  'Wegagen Bank S.C.',
+  'ZamZam Bank S.C.',
+  'Zemen Bank S.C.',
+];
 
 const INITIAL_USERS = [
   {
@@ -53,23 +87,30 @@ const INITIAL_USERS = [
 
 const INITIAL_TOPICS = [
   {
-    id: 't-1',
-    title: 'Daily Deposit & Cash Update',
-    description: 'Share end-of-day deposit mobilization notes and cash collection highlights.',
+    id: 't-rtgs',
+    title: 'RTGS',
+    description: 'Select Incoming Rtgs or Outgoing Rtgs, bank direction, bank, and amount.',
     createdBy: 'Hussien Hirpo',
     isOpen: true,
   },
   {
-    id: 't-2',
-    title: 'Digital Banking & Merchant Onboarding',
-    description: 'Post merchant activations, ATM card counts, and field feedback.',
+    id: 't-announcements',
+    title: 'Announcements',
+    description: 'Official branch and regional announcements.',
     createdBy: 'Hussien Hirpo',
     isOpen: true,
   },
   {
-    id: 't-3',
-    title: 'Customer Service & Branch Alerts',
-    description: 'Report queue updates, connectivity notes, or customer requests.',
+    id: 't-commitments',
+    title: 'Commitments',
+    description: 'Daily deposit, mobilization, and team commitments.',
+    createdBy: 'Hussien Hirpo',
+    isOpen: true,
+  },
+  {
+    id: 't-others',
+    title: 'Others',
+    description: 'General updates and operational notes.',
     createdBy: 'Hussien Hirpo',
     isOpen: true,
   },
@@ -78,21 +119,12 @@ const INITIAL_TOPICS = [
 const INITIAL_POSTS = [
   {
     id: 'p-101',
-    topicId: 't-1',
-    authorId: 'u-super-1',
-    authorSnapshot: {
-      fullName: 'Hussien Hirpo',
-      branchName: 'Arsi Negele Branch',
-      contact: '+251 91 000 0001',
-      position: 'Branch Manager (Super Admin)',
-    },
-    content: 'Welcome to BranchFeed. Please post your daily updates under the prepared topics above.',
-    pinned: true,
-    createdAt: 'Today, 08:30 AM',
-  },
-  {
-    id: 'p-102',
-    topicId: 't-2',
+    category: 'RTGS',
+    rtgsType: 'Incoming Rtgs',
+    bankDirection: 'From Bank',
+    bankName: 'Dashen Bank S.C.',
+    amount: '2,500,000.00',
+    content: '',
     authorId: 'u-staff-1',
     authorSnapshot: {
       fullName: 'Girma Deggefa',
@@ -100,9 +132,8 @@ const INITIAL_POSTS = [
       contact: '+251 91 000 0002',
       position: 'Senior Teller',
     },
-    content: 'Onboarded 6 new local merchants this morning and assisted 14 customers with mobile activation.',
-    pinned: false,
-    createdAt: 'Today, 10:15 AM',
+    pinned: true,
+    createdAt: 'Today, 09:15 AM',
   },
 ];
 
@@ -137,11 +168,15 @@ function loadState() {
 export default function App() {
   const [state, setState] = useState(loadState);
   const [tab, setTab] = useState('feed'); // feed | compose | admin | profile
-  const [selectedTopicId, setSelectedTopicId] = useState('all');
+  const [selectedCategory, setSelectedCategory] = useState('all');
   const [toast, setToast] = useState('');
 
   // Compose state
-  const [composeTopicId, setComposeTopicId] = useState('');
+  const [whatCategory, setWhatCategory] = useState('RTGS');
+  const [rtgsType, setRtgsType] = useState('Incoming Rtgs');
+  const [bankDirection, setBankDirection] = useState('From Bank');
+  const [selectedBank, setSelectedBank] = useState(BANKS[11]); // Dashen Bank S.C.
+  const [rtgsAmount, setRtgsAmount] = useState('');
   const [composeText, setComposeText] = useState('');
 
   // Super Admin: Add topic
@@ -158,7 +193,6 @@ export default function App() {
     pin: '1111',
   });
 
-  // Profile edit state
   const currentUser = useMemo(
     () => state.users.find((u) => u.id === state.currentUserId) || state.users[0],
     [state.users, state.currentUserId]
@@ -184,14 +218,28 @@ export default function App() {
     });
   }, [currentUser]);
 
+  // Keep direction synced logically when switching Incoming/Outgoing while still allowing manual override
   useEffect(() => {
-    const openTopics = state.topics.filter((t) => t.isOpen);
-    if (!composeTopicId && openTopics.length > 0) {
-      setComposeTopicId(openTopics[0].id);
+    if (rtgsType === 'Incoming Rtgs') {
+      setBankDirection('From Bank');
+    } else if (rtgsType === 'Outgoing Rtgs') {
+      setBankDirection('To Bank');
     }
-  }, [state.topics, composeTopicId]);
+  }, [rtgsType]);
 
   const isSuperAdmin = currentUser?.role === 'super_admin';
+
+  const openCategories = useMemo(() => {
+    const openTitles = state.topics.filter((t) => t.isOpen).map((t) => t.title);
+    const defaults = ['RTGS', 'Announcements', 'Commitments', 'Others'];
+    return openTitles.length ? openTitles : defaults;
+  }, [state.topics]);
+
+  useEffect(() => {
+    if (!openCategories.includes(whatCategory) && openCategories.length > 0) {
+      setWhatCategory(openCategories[0]);
+    }
+  }, [openCategories, whatCategory]);
 
   function notify(msg) {
     setToast(msg);
@@ -200,14 +248,27 @@ export default function App() {
 
   function handleCreatePost(e) {
     e.preventDefault();
-    const text = composeText.trim();
-    if (!text) return notify('Please write your post before submitting.');
-    const topic = state.topics.find((t) => t.id === composeTopicId && t.isOpen);
-    if (!topic) return notify('Select a Super Admin-prepared open topic.');
+    if (!openCategories.includes(whatCategory)) {
+      return notify('Selected category is currently closed by Super Admin.');
+    }
+
+    if (whatCategory === 'RTGS') {
+      if (!rtgsType) return notify('Select Incoming Rtgs or Outgoing Rtgs.');
+      if (!bankDirection) return notify('Select From Bank or To Bank.');
+      if (!selectedBank) return notify('Select a bank.');
+      if (!rtgsAmount.trim()) return notify('Enter the RTGS amount.');
+    } else if (!composeText.trim()) {
+      return notify('Please write your post before submitting.');
+    }
 
     const post = {
       id: `p-${Date.now()}`,
-      topicId: topic.id,
+      category: whatCategory,
+      rtgsType: whatCategory === 'RTGS' ? rtgsType : '',
+      bankDirection: whatCategory === 'RTGS' ? bankDirection : '',
+      bankName: whatCategory === 'RTGS' ? selectedBank : '',
+      amount: whatCategory === 'RTGS' ? rtgsAmount.trim() : '',
+      content: whatCategory === 'RTGS' ? composeText.trim() : composeText.trim(),
       authorId: currentUser.id,
       authorSnapshot: {
         fullName: currentUser.fullName,
@@ -215,13 +276,14 @@ export default function App() {
         contact: currentUser.contact,
         position: currentUser.position,
       },
-      content: text,
       pinned: false,
       createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
 
     setState((prev) => ({ ...prev, posts: [post, ...prev.posts] }));
+    setRtgsAmount('');
     setComposeText('');
+    setSelectedCategory('all');
     setTab('feed');
     notify('Posted to channel.');
   }
@@ -241,7 +303,7 @@ export default function App() {
     };
 
     setState((prev) => ({ ...prev, topics: [topic, ...prev.topics] }));
-    setComposeTopicId(topic.id);
+    setWhatCategory(title);
     setTopicTitle('');
     setTopicDesc('');
     notify('New topic added.');
@@ -261,16 +323,19 @@ export default function App() {
     setState((prev) => ({
       ...prev,
       topics: prev.topics.filter((t) => t.id !== topicId),
-      posts: prev.posts.filter((p) => p.topicId !== topicId),
     }));
-    if (selectedTopicId === topicId) setSelectedTopicId('all');
-    notify('Topic and related posts removed.');
+    notify('Topic removed.');
   }
 
   function handleAddUser(e) {
     e.preventDefault();
     if (!isSuperAdmin) return notify('Only Super Admin can add users.');
-    if (!newUser.fullName.trim() || !newUser.branchName.trim() || !newUser.contact.trim() || !newUser.position.trim()) {
+    if (
+      !newUser.fullName.trim() ||
+      !newUser.branchName.trim() ||
+      !newUser.contact.trim() ||
+      !newUser.position.trim()
+    ) {
       return notify('Complete Full Name, Branch Name, Contact, and Position.');
     }
 
@@ -309,7 +374,12 @@ export default function App() {
 
   function handleSaveProfile(e) {
     e.preventDefault();
-    if (!profileForm.fullName.trim() || !profileForm.branchName.trim() || !profileForm.contact.trim() || !profileForm.position.trim()) {
+    if (
+      !profileForm.fullName.trim() ||
+      !profileForm.branchName.trim() ||
+      !profileForm.contact.trim() ||
+      !profileForm.position.trim()
+    ) {
       return notify('All 4 profile fields are required.');
     }
 
@@ -330,21 +400,23 @@ export default function App() {
     notify('Your profile was updated.');
   }
 
+  const filterCategories = useMemo(() => {
+    const names = new Set(['RTGS', 'Announcements', 'Commitments', 'Others']);
+    state.topics.forEach((t) => names.add(t.title));
+    return Array.from(names);
+  }, [state.topics]);
+
   const visiblePosts = useMemo(() => {
     const filtered =
-      selectedTopicId === 'all'
+      selectedCategory === 'all'
         ? state.posts
-        : state.posts.filter((p) => p.topicId === selectedTopicId);
+        : state.posts.filter((p) => p.category === selectedCategory);
     return [...filtered].sort((a, b) => Number(b.pinned) - Number(a.pinned));
-  }, [state.posts, selectedTopicId]);
+  }, [state.posts, selectedCategory]);
 
-  const topicMap = useMemo(() => {
-    const map = {};
-    state.topics.forEach((t) => {
-      map[t.id] = t;
-    });
-    return map;
-  }, [state.topics]);
+  const isRtgsActive = whatCategory === 'RTGS';
+  const showBankFields = isRtgsActive && (rtgsType === 'Incoming Rtgs' || rtgsType === 'Outgoing Rtgs');
+  const bankLabelPrefix = bankDirection === 'To Bank' ? 'To' : 'From';
 
   return (
     <div className="min-h-screen bg-slate-100 flex justify-center">
@@ -384,31 +456,31 @@ export default function App() {
         <main className="flex-1 overflow-y-auto p-4 pb-24 space-y-4">
           {tab === 'feed' && (
             <>
-              {/* Topic filter strip */}
+              {/* Category filter strip */}
               <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
                 <button
                   type="button"
-                  onClick={() => setSelectedTopicId('all')}
+                  onClick={() => setSelectedCategory('all')}
                   className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-semibold transition ${
-                    selectedTopicId === 'all'
+                    selectedCategory === 'all'
                       ? 'bg-brandOrange text-white'
                       : 'bg-slate-100 text-slate-700'
                   }`}
                 >
-                  All Topics
+                  All
                 </button>
-                {state.topics.map((t) => (
+                {filterCategories.map((cat) => (
                   <button
-                    key={t.id}
+                    key={cat}
                     type="button"
-                    onClick={() => setSelectedTopicId(t.id)}
+                    onClick={() => setSelectedCategory(cat)}
                     className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-semibold transition ${
-                      selectedTopicId === t.id
+                      selectedCategory === cat
                         ? 'bg-brandOrange text-white'
                         : 'bg-slate-100 text-slate-700'
                     }`}
                   >
-                    {t.title} {!t.isOpen ? '(Closed)' : ''}
+                    {cat}
                   </button>
                 ))}
               </div>
@@ -417,7 +489,7 @@ export default function App() {
               {visiblePosts.length === 0 ? (
                 <div className="text-center py-12 bg-slate-50 rounded-2xl border border-dashed border-slate-200">
                   <Bell className="w-8 h-8 mx-auto text-slate-400 mb-2" />
-                  <p className="text-sm font-medium text-slate-600">No posts in this topic yet</p>
+                  <p className="text-sm font-medium text-slate-600">No posts in this category yet</p>
                   <button
                     type="button"
                     onClick={() => setTab('compose')}
@@ -429,39 +501,66 @@ export default function App() {
               ) : (
                 <div className="space-y-3">
                   {visiblePosts.map((post) => {
-                    const topic = topicMap[post.topicId];
+                    const isRtgsPost = post.category === 'RTGS' && post.rtgsType;
+                    const prefix = post.bankDirection === 'To Bank' ? 'To' : 'From';
                     return (
                       <article
                         key={post.id}
-                        className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm space-y-2.5"
+                        className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm space-y-2"
                       >
                         <div className="flex items-start justify-between gap-2">
-                          <div>
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className="font-semibold text-sm text-slate-900">
-                                {post.authorSnapshot.fullName}
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="inline-block text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-blue-50 text-brandNavy">
+                              {isRtgsPost ? post.rtgsType : post.category}
+                            </span>
+                            {post.pinned && (
+                              <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
+                                Pinned
                               </span>
-                              {post.pinned && (
-                                <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
-                                  Pinned
-                                </span>
-                              )}
-                            </div>
-                            <p className="text-[11px] text-slate-500">
-                              {post.authorSnapshot.position} · {post.authorSnapshot.branchName}
-                            </p>
-                            <p className="text-[11px] text-slate-400">{post.authorSnapshot.contact}</p>
+                            )}
                           </div>
                           <span className="text-[11px] text-slate-400 shrink-0">{post.createdAt}</span>
                         </div>
 
-                        <div className="inline-block text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-blue-50 text-brandNavy">
-                          {topic ? topic.title : 'General Topic'}
-                        </div>
-
-                        <p className="text-sm text-slate-800 leading-relaxed whitespace-pre-wrap">
-                          {post.content}
-                        </p>
+                        {isRtgsPost ? (
+                          <div className="text-sm text-slate-800 space-y-0.5 leading-snug">
+                            <p className="font-bold text-slate-900">{post.rtgsType}</p>
+                            <p>
+                              <span className="font-semibold">{prefix}:</span> {post.bankName}
+                            </p>
+                            <p>
+                              <span className="font-semibold">Amount:</span> {post.amount}
+                            </p>
+                            <p>
+                              <span className="font-semibold">Branch:</span> {post.authorSnapshot.branchName}
+                            </p>
+                            <p>
+                              <span className="font-semibold">Contact:</span> {post.authorSnapshot.contact}
+                            </p>
+                            <p>
+                              <span className="font-semibold">Manager:</span> {post.authorSnapshot.fullName}
+                              {post.authorSnapshot.position ? ` (${post.authorSnapshot.position})` : ''}
+                            </p>
+                            {post.content && (
+                              <p className="pt-1 text-slate-600 whitespace-pre-wrap">{post.content}</p>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="text-sm text-slate-800 space-y-1">
+                            <p className="whitespace-pre-wrap leading-relaxed">{post.content}</p>
+                            <div className="text-xs text-slate-500 pt-1">
+                              <p>
+                                <span className="font-semibold">Branch:</span> {post.authorSnapshot.branchName}
+                              </p>
+                              <p>
+                                <span className="font-semibold">Contact:</span> {post.authorSnapshot.contact}
+                              </p>
+                              <p>
+                                <span className="font-semibold">Manager:</span> {post.authorSnapshot.fullName}
+                              </p>
+                            </div>
+                          </div>
+                        )}
 
                         {isSuperAdmin && (
                           <div className="pt-2 border-t border-slate-100 flex items-center justify-end gap-3 text-xs">
@@ -494,42 +593,129 @@ export default function App() {
               <div>
                 <h2 className="text-base font-bold text-slate-900">Post to Channel</h2>
                 <p className="text-xs text-slate-500">
-                  Choose a topic prepared by the Super Admin and share your update.
+                  Select what you are posting and share your update with the branch channel.
                 </p>
               </div>
 
+              {/* Step 1: What? */}
               <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-slate-700">
-                  Prepared Topic (Required)
-                </label>
+                <label className="block text-xs font-semibold text-slate-700">What?</label>
                 <select
-                  value={composeTopicId}
-                  onChange={(e) => setComposeTopicId(e.target.value)}
+                  value={whatCategory}
+                  onChange={(e) => setWhatCategory(e.target.value)}
                   className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brandNavy"
                 >
-                  <option value="">Select a topic...</option>
-                  {state.topics
-                    .filter((t) => t.isOpen)
-                    .map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.title}
-                      </option>
-                    ))}
+                  {openCategories.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
                 </select>
-                {composeTopicId && topicMap[composeTopicId] && (
-                  <p className="text-xs text-slate-500 bg-slate-50 p-2.5 rounded-xl">
-                    {topicMap[composeTopicId].description}
-                  </p>
-                )}
               </div>
 
+              {/* Step 2: RTGS conditional flow */}
+              {isRtgsActive && (
+                <div className="rounded-2xl border border-blue-100 bg-blue-50/40 p-3.5 space-y-3">
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-semibold text-slate-700">RTGS Type</label>
+                    <select
+                      value={rtgsType}
+                      onChange={(e) => setRtgsType(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brandNavy"
+                    >
+                      <option value="Incoming Rtgs">Incoming Rtgs</option>
+                      <option value="Outgoing Rtgs">Outgoing Rtgs</option>
+                    </select>
+                  </div>
+
+                  {showBankFields && (
+                    <>
+                      <div className="space-y-1.5">
+                        <label className="block text-xs font-semibold text-slate-700">
+                          Direction
+                        </label>
+                        <select
+                          value={bankDirection}
+                          onChange={(e) => setBankDirection(e.target.value)}
+                          className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brandNavy"
+                        >
+                          <option value="From Bank">From Bank</option>
+                          <option value="To Bank">To Bank</option>
+                        </select>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label className="block text-xs font-semibold text-slate-700">
+                          {bankDirection}
+                        </label>
+                        <select
+                          value={selectedBank}
+                          onChange={(e) => setSelectedBank(e.target.value)}
+                          className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brandNavy"
+                        >
+                          {BANKS.map((bank) => (
+                            <option key={bank} value={bank}>
+                              {bank}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label className="block text-xs font-semibold text-slate-700">
+                          Amount ({rtgsType === 'Incoming Rtgs' ? 'Incoming' : 'Outgoing'})
+                        </label>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={rtgsAmount}
+                          onChange={(e) => setRtgsAmount(e.target.value)}
+                          placeholder="e.g., 1,500,000.00"
+                          className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brandNavy"
+                        />
+                      </div>
+
+                      {/* Live preview matching requested format */}
+                      <div className="rounded-xl bg-white border border-slate-200 p-3 text-xs space-y-0.5 text-slate-700">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                          Feed Format Preview
+                        </p>
+                        <p className="font-bold text-slate-900 text-sm">{rtgsType}</p>
+                        <p>
+                          <span className="font-semibold">{bankLabelPrefix}:</span> {selectedBank}
+                        </p>
+                        <p>
+                          <span className="font-semibold">Amount:</span> {rtgsAmount || '—'}
+                        </p>
+                        <p>
+                          <span className="font-semibold">Branch:</span> {currentUser.branchName}
+                        </p>
+                        <p>
+                          <span className="font-semibold">Contact:</span> {currentUser.contact}
+                        </p>
+                        <p>
+                          <span className="font-semibold">Manager:</span> {currentUser.fullName}
+                        </p>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+
+              {/* Optional note for RTGS, required for Announcements / Commitments / Others */}
               <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-slate-700">Your Post</label>
+                <label className="block text-xs font-semibold text-slate-700">
+                  {isRtgsActive ? 'Additional Note (Optional)' : 'Your Post'}
+                </label>
                 <textarea
-                  rows={5}
+                  rows={isRtgsActive ? 2 : 5}
                   value={composeText}
                   onChange={(e) => setComposeText(e.target.value)}
-                  placeholder="Write your update based on the selected topic..."
+                  placeholder={
+                    isRtgsActive
+                      ? 'Optional reference or remark...'
+                      : `Write your ${whatCategory.toLowerCase()} update...`
+                  }
                   className="w-full rounded-xl border border-slate-300 p-3 text-sm focus:outline-none focus:ring-2 focus:ring-brandNavy"
                 />
               </div>
@@ -538,7 +724,7 @@ export default function App() {
                 type="submit"
                 className="w-full py-3 rounded-xl bg-brandOrange text-white font-semibold text-sm shadow active:scale-[0.99] transition"
               >
-                Publish Post
+                Post
               </button>
             </form>
           )}
@@ -551,7 +737,7 @@ export default function App() {
                     <Shield className="w-4 h-4" /> Super Admin Access Only
                   </div>
                   <p className="text-xs">
-                    Standard users can view posts, post inside prepared topics, and edit their own profile.
+                    Standard users can view posts, post inside prepared categories, and edit their own profile.
                   </p>
                 </div>
               ) : (
@@ -559,14 +745,14 @@ export default function App() {
                   {/* Prepare Topics */}
                   <section className="rounded-2xl border border-slate-200 p-3.5 space-y-3">
                     <div className="flex items-center gap-2 font-bold text-sm text-slate-900">
-                      <FolderPlus className="w-4 h-4 text-brandNavy" /> Prepare Posting Topics
+                      <FolderPlus className="w-4 h-4 text-brandNavy" /> Manage Posting Categories
                     </div>
                     <form onSubmit={handleAddTopic} className="space-y-2.5">
                       <input
                         type="text"
                         value={topicTitle}
                         onChange={(e) => setTopicTitle(e.target.value)}
-                        placeholder="Topic title (e.g., Weekly Target Review)"
+                        placeholder="Category title (e.g., Clearing)"
                         className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                       />
                       <input
@@ -580,7 +766,7 @@ export default function App() {
                         type="submit"
                         className="w-full py-2.5 rounded-xl bg-brandNavy text-white text-xs font-semibold"
                       >
-                        Add Topic
+                        Add Category
                       </button>
                     </form>
 
@@ -606,7 +792,7 @@ export default function App() {
                               type="button"
                               onClick={() => deleteTopic(t.id)}
                               className="p-1 text-rose-600"
-                              title="Delete topic"
+                              title="Delete category"
                             >
                               <Trash2 className="w-4 h-4" />
                             </button>
