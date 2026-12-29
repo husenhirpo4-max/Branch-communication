@@ -16,49 +16,92 @@ import {
   Users,
 } from 'lucide-react';
 
-const STORAGE_KEY = 'branchfeed_v2_state';
+const STORAGE_KEY = 'branchfeed_v3_state';
 
 const BANKS = [
-  'Abay Bank S.C.',
-  'Addis Bank S.C.',
-  'Ahadu Bank S.C.',
-  'Amhara Bank S.C.',
-  'Anbesa Bank',
-  'Awash Bank S.C.',
-  'Bank of Abyssinia',
-  'Berhan Bank S.C.',
-  'Bunna Bank S.C.',
-  'CBE',
-  'COOP',
-  'Dashen Bank S.C.',
-  'Enat Bank S.C.',
-  'Gadaa Bank S.C.',
-  'Global Bank S.C.',
-  'Goh Betoch Bank S.C.',
-  'Hibret Bank S.C.',
-  'Hijra Bank S.C.',
-  'Nib Bank S.C.',
-  'Omo Bank S.C.',
-  'Oromia Bank S.C.',
-  'Rammis Bank S.C.',
-  'Shabelle Bank S.C.',
-  'Sidama Bank S.C.',
-  'Siinqee Bank S.C.',
-  'Siket Bank S.C.',
-  'Tsedey Bank S.C.',
-  'Tsehay Bank S.C.',
-  'Wegagen Bank S.C.',
-  'ZamZam Bank S.C.',
-  'Zemen Bank S.C.',
+  { name: "Abay Bank S.C.", logo: "/banks/abay-bank.png" },
+  { name: "Addis Bank S.C.", logo: "/banks/addis-bank.png" },
+  { name: "Ahadu Bank S.C.", logo: "/banks/ahadu-bank.png" },
+  { name: "Amhara Bank S.C.", logo: "/banks/amhara-bank.png" },
+  { name: "Anbesa Bank", logo: "/banks/anbesa-bank.png" },
+  { name: "Awash Bank S.C.", logo: "/banks/awash-bank.png" },
+  { name: "Bank of Abyssinia", logo: "/banks/bank-of-abyssinia.png" },
+  { name: "Berhan Bank S.C.", logo: "/banks/berhan-bank.png" },
+  { name: "Bunna Bank S.C.", logo: "/banks/bunna-bank.png" },
+  { name: "CBE", logo: "/banks/cbe.png" },
+  { name: "COOP", logo: "/banks/coop.png" },
+  { name: "Dashen Bank S.C.", logo: "/banks/dashen-bank.png" },
+  { name: "Enat Bank S.C.", logo: "/banks/enat-bank.png" },
+  { name: "Gadaa Bank S.C.", logo: "/banks/gadaa-bank.png" },
+  { name: "Global Bank S.C.", logo: "/banks/global-bank.png" },
+  { name: "Goh Betoch Bank S.C.", logo: "/banks/goh-betoch-bank.png" },
+  { name: "Hibret Bank S.C.", logo: "/banks/hibret-bank.png" },
+  { name: "Hijra Bank S.C.", logo: "/banks/hijra-bank.png" },
+  { name: "Nib International Bank S.C.", logo: "/banks/nib-bank.png" },
+  { name: "Omo Bank S.C.", logo: "/banks/omo-bank.png" },
+  { name: "Oromia Bank S.C.", logo: "/banks/oromia-bank.png" },
+  { name: "Rammis Bank S.C.", logo: "/banks/rammis-bank.png" },
+  { name: "Shabelle Bank S.C.", logo: "/banks/shabelle-bank.png" },
+  { name: "Sidama Bank S.C.", logo: "/banks/sidama-bank.png" },
+  { name: "Siinqee Bank S.C.", logo: "/banks/siinqee-bank.png" },
+  { name: "Siket Bank S.C.", logo: "/banks/siket-bank.png" },
+  { name: "Tsedey Bank S.C.", logo: "/banks/tsedey-bank.png" },
+  { name: "Tsehay Bank S.C.", logo: "/banks/tsehay-bank.png" },
+  { name: "Wegagen Bank S.C.", logo: "/banks/wegagen-bank.png" },
+  { name: "ZamZam Bank S.C.", logo: "/banks/zamzam-bank.png" },
+  { name: "Zemen Bank S.C.", logo: "/banks/zemen-bank.png" }
 ];
+
+const BANK_LOGO_MAP = Object.fromEntries(BANKS.map((b) => [b.name, b.logo]));
+
+function BankLogo({ bankName, size = 'md' }) {
+  const [failed, setFailed] = useState(false);
+  const src = BANK_LOGO_MAP[bankName];
+  const dims = size === 'sm' ? 'w-10 h-10' : 'w-14 h-14';
+
+  useEffect(() => {
+    setFailed(false);
+  }, [bankName]);
+
+  if (!src || failed) {
+    const initials = (bankName || 'BK')
+      .split(' ')
+      .slice(0, 2)
+      .map((w) => w[0])
+      .join('')
+      .toUpperCase();
+    return (
+      <div
+        className={`${dims} shrink-0 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-center text-[11px] font-extrabold text-brandNavy tracking-tight`}
+        title={bankName}
+      >
+        {initials}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={`${dims} shrink-0 rounded-xl border border-slate-200 bg-white p-1.5 flex items-center justify-center overflow-hidden shadow-xs`}
+      title={bankName}
+    >
+      <img
+        src={src}
+        alt={`${bankName} logo`}
+        className="w-full h-full object-contain"
+        onError={() => setFailed(true)}
+      />
+    </div>
+  );
+}
 
 const INITIAL_USERS = [
   {
     id: 'u-super-1',
     fullName: 'Hussien Hirpo',
     branchName: 'Arsi Negele Branch',
-    contact: '+251 91 000 0001',
-    position: 'Branch Manager (Super Admin)',
+    contact: '+251 960889933',
+    position: 'Branch Manager',
     role: 'super_admin',
     pin: '1234',
     active: true,
@@ -69,16 +112,6 @@ const INITIAL_USERS = [
     branchName: 'Arsi Negele Branch',
     contact: '+251 91 000 0002',
     position: 'Senior Teller',
-    role: 'user',
-    pin: '0000',
-    active: true,
-  },
-  {
-    id: 'u-staff-2',
-    fullName: 'Haymanot Terefe',
-    branchName: 'Hawassa Branch',
-    contact: '+251 91 000 0003',
-    position: 'Digital Banking Officer',
     role: 'user',
     pin: '0000',
     active: true,
@@ -122,18 +155,18 @@ const INITIAL_POSTS = [
     category: 'RTGS',
     rtgsType: 'Incoming Rtgs',
     bankDirection: 'From Bank',
-    bankName: 'Dashen Bank S.C.',
-    amount: '2,500,000.00',
+    bankName: 'Abay Bank S.C.',
+    amount: '1,500,000',
     content: '',
-    authorId: 'u-staff-1',
+    authorId: 'u-super-1',
     authorSnapshot: {
-      fullName: 'Girma Deggefa',
+      fullName: 'Hussien Hirpo',
       branchName: 'Arsi Negele Branch',
-      contact: '+251 91 000 0002',
-      position: 'Senior Teller',
+      contact: '+251 960889933',
+      position: 'Branch Manager',
     },
     pinned: true,
-    createdAt: 'Today, 09:15 AM',
+    createdAt: '20:38',
   },
 ];
 
@@ -167,7 +200,7 @@ function loadState() {
 
 export default function App() {
   const [state, setState] = useState(loadState);
-  const [tab, setTab] = useState('feed'); // feed | compose | admin | profile
+  const [tab, setTab] = useState('feed');
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [toast, setToast] = useState('');
 
@@ -175,7 +208,7 @@ export default function App() {
   const [whatCategory, setWhatCategory] = useState('RTGS');
   const [rtgsType, setRtgsType] = useState('Incoming Rtgs');
   const [bankDirection, setBankDirection] = useState('From Bank');
-  const [selectedBank, setSelectedBank] = useState(BANKS[11]); // Dashen Bank S.C.
+  const [selectedBank, setSelectedBank] = useState('Dashen Bank S.C.');
   const [rtgsAmount, setRtgsAmount] = useState('');
   const [composeText, setComposeText] = useState('');
 
@@ -218,7 +251,6 @@ export default function App() {
     });
   }, [currentUser]);
 
-  // Keep direction synced logically when switching Incoming/Outgoing while still allowing manual override
   useEffect(() => {
     if (rtgsType === 'Incoming Rtgs') {
       setBankDirection('From Bank');
@@ -268,7 +300,7 @@ export default function App() {
       bankDirection: whatCategory === 'RTGS' ? bankDirection : '',
       bankName: whatCategory === 'RTGS' ? selectedBank : '',
       amount: whatCategory === 'RTGS' ? rtgsAmount.trim() : '',
-      content: whatCategory === 'RTGS' ? composeText.trim() : composeText.trim(),
+      content: composeText.trim(),
       authorId: currentUser.id,
       authorSnapshot: {
         fullName: currentUser.fullName,
@@ -456,7 +488,6 @@ export default function App() {
         <main className="flex-1 overflow-y-auto p-4 pb-24 space-y-4">
           {tab === 'feed' && (
             <>
-              {/* Category filter strip */}
               <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
                 <button
                   type="button"
@@ -485,7 +516,6 @@ export default function App() {
                 ))}
               </div>
 
-              {/* Posts */}
               {visiblePosts.length === 0 ? (
                 <div className="text-center py-12 bg-slate-50 rounded-2xl border border-dashed border-slate-200">
                   <Bell className="w-8 h-8 mx-auto text-slate-400 mb-2" />
@@ -502,7 +532,12 @@ export default function App() {
                 <div className="space-y-3">
                   {visiblePosts.map((post) => {
                     const isRtgsPost = post.category === 'RTGS' && post.rtgsType;
+                    const isIncoming = post.rtgsType === 'Incoming Rtgs';
+                    const rtgsColorClass = isIncoming
+                      ? 'text-emerald-600 font-bold'
+                      : 'text-red-600 font-bold';
                     const prefix = post.bankDirection === 'To Bank' ? 'To' : 'From';
+
                     return (
                       <article
                         key={post.id}
@@ -510,12 +545,14 @@ export default function App() {
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="inline-block text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-blue-50 text-brandNavy">
-                              {isRtgsPost ? post.rtgsType : post.category}
-                            </span>
                             {post.pinned && (
                               <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
                                 Pinned
+                              </span>
+                            )}
+                            {!isRtgsPost && (
+                              <span className="inline-block text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-blue-50 text-brandNavy">
+                                {post.category}
                               </span>
                             )}
                           </div>
@@ -523,27 +560,29 @@ export default function App() {
                         </div>
 
                         {isRtgsPost ? (
-                          <div className="text-sm text-slate-800 space-y-0.5 leading-snug">
-                            <p className="font-bold text-slate-900">{post.rtgsType}</p>
-                            <p>
-                              <span className="font-semibold">{prefix}:</span> {post.bankName}
-                            </p>
-                            <p>
-                              <span className="font-semibold">Amount:</span> {post.amount}
-                            </p>
-                            <p>
-                              <span className="font-semibold">Branch:</span> {post.authorSnapshot.branchName}
-                            </p>
-                            <p>
-                              <span className="font-semibold">Contact:</span> {post.authorSnapshot.contact}
-                            </p>
-                            <p>
-                              <span className="font-semibold">Manager:</span> {post.authorSnapshot.fullName}
-                              {post.authorSnapshot.position ? ` (${post.authorSnapshot.position})` : ''}
-                            </p>
-                            {post.content && (
-                              <p className="pt-1 text-slate-600 whitespace-pre-wrap">{post.content}</p>
-                            )}
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="text-sm text-slate-800 space-y-0.5 leading-snug min-w-0">
+                              <p className={`text-base ${rtgsColorClass}`}>{post.rtgsType}</p>
+                              <p>
+                                <span className="font-semibold">{prefix}:</span> {post.bankName}
+                              </p>
+                              <p>
+                                <span className="font-semibold">Amount:</span> {post.amount}
+                              </p>
+                              <p>
+                                <span className="font-semibold">Branch:</span> {post.authorSnapshot.branchName}
+                              </p>
+                              <p>
+                                <span className="font-semibold">Contact:</span> {post.authorSnapshot.contact}
+                              </p>
+                              <p>
+                                <span className="font-semibold">Manager:</span> {post.authorSnapshot.fullName}
+                              </p>
+                              {post.content && (
+                                <p className="pt-1 text-slate-600 whitespace-pre-wrap">{post.content}</p>
+                              )}
+                            </div>
+                            <BankLogo bankName={post.bankName} size="md" />
                           </div>
                         ) : (
                           <div className="text-sm text-slate-800 space-y-1">
@@ -597,7 +636,6 @@ export default function App() {
                 </p>
               </div>
 
-              {/* Step 1: What? */}
               <div className="space-y-1.5">
                 <label className="block text-xs font-semibold text-slate-700">What?</label>
                 <select
@@ -613,7 +651,6 @@ export default function App() {
                 </select>
               </div>
 
-              {/* Step 2: RTGS conditional flow */}
               {isRtgsActive && (
                 <div className="rounded-2xl border border-blue-100 bg-blue-50/40 p-3.5 space-y-3">
                   <div className="space-y-1.5">
@@ -631,9 +668,7 @@ export default function App() {
                   {showBankFields && (
                     <>
                       <div className="space-y-1.5">
-                        <label className="block text-xs font-semibold text-slate-700">
-                          Direction
-                        </label>
+                        <label className="block text-xs font-semibold text-slate-700">Direction</label>
                         <select
                           value={bankDirection}
                           onChange={(e) => setBankDirection(e.target.value)}
@@ -645,20 +680,21 @@ export default function App() {
                       </div>
 
                       <div className="space-y-1.5">
-                        <label className="block text-xs font-semibold text-slate-700">
-                          {bankDirection}
-                        </label>
-                        <select
-                          value={selectedBank}
-                          onChange={(e) => setSelectedBank(e.target.value)}
-                          className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brandNavy"
-                        >
-                          {BANKS.map((bank) => (
-                            <option key={bank} value={bank}>
-                              {bank}
-                            </option>
-                          ))}
-                        </select>
+                        <label className="block text-xs font-semibold text-slate-700">{bankDirection}</label>
+                        <div className="flex items-center gap-2.5">
+                          <select
+                            value={selectedBank}
+                            onChange={(e) => setSelectedBank(e.target.value)}
+                            className="flex-1 rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brandNavy"
+                          >
+                            {BANKS.map((bank) => (
+                              <option key={bank.name} value={bank.name}>
+                                {bank.name}
+                              </option>
+                            ))}
+                          </select>
+                          <BankLogo bankName={selectedBank} size="sm" />
+                        </div>
                       </div>
 
                       <div className="space-y-1.5">
@@ -675,34 +711,43 @@ export default function App() {
                         />
                       </div>
 
-                      {/* Live preview matching requested format */}
-                      <div className="rounded-xl bg-white border border-slate-200 p-3 text-xs space-y-0.5 text-slate-700">
-                        <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
-                          Feed Format Preview
-                        </p>
-                        <p className="font-bold text-slate-900 text-sm">{rtgsType}</p>
-                        <p>
-                          <span className="font-semibold">{bankLabelPrefix}:</span> {selectedBank}
-                        </p>
-                        <p>
-                          <span className="font-semibold">Amount:</span> {rtgsAmount || '—'}
-                        </p>
-                        <p>
-                          <span className="font-semibold">Branch:</span> {currentUser.branchName}
-                        </p>
-                        <p>
-                          <span className="font-semibold">Contact:</span> {currentUser.contact}
-                        </p>
-                        <p>
-                          <span className="font-semibold">Manager:</span> {currentUser.fullName}
-                        </p>
+                      <div className="rounded-xl bg-white border border-slate-200 p-3 flex items-start justify-between gap-3 text-xs text-slate-700">
+                        <div className="space-y-0.5 min-w-0">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                            Feed Format Preview
+                          </p>
+                          <p
+                            className={`text-sm ${
+                              rtgsType === 'Incoming Rtgs'
+                                ? 'text-emerald-600 font-bold'
+                                : 'text-red-600 font-bold'
+                            }`}
+                          >
+                            {rtgsType}
+                          </p>
+                          <p>
+                            <span className="font-semibold">{bankLabelPrefix}:</span> {selectedBank}
+                          </p>
+                          <p>
+                            <span className="font-semibold">Amount:</span> {rtgsAmount || '—'}
+                          </p>
+                          <p>
+                            <span className="font-semibold">Branch:</span> {currentUser.branchName}
+                          </p>
+                          <p>
+                            <span className="font-semibold">Contact:</span> {currentUser.contact}
+                          </p>
+                          <p>
+                            <span className="font-semibold">Manager:</span> {currentUser.fullName}
+                          </p>
+                        </div>
+                        <BankLogo bankName={selectedBank} size="md" />
                       </div>
                     </>
                   )}
                 </div>
               )}
 
-              {/* Optional note for RTGS, required for Announcements / Commitments / Others */}
               <div className="space-y-1.5">
                 <label className="block text-xs font-semibold text-slate-700">
                   {isRtgsActive ? 'Additional Note (Optional)' : 'Your Post'}
@@ -742,7 +787,6 @@ export default function App() {
                 </div>
               ) : (
                 <>
-                  {/* Prepare Topics */}
                   <section className="rounded-2xl border border-slate-200 p-3.5 space-y-3">
                     <div className="flex items-center gap-2 font-bold text-sm text-slate-900">
                       <FolderPlus className="w-4 h-4 text-brandNavy" /> Manage Posting Categories
@@ -802,7 +846,6 @@ export default function App() {
                     </div>
                   </section>
 
-                  {/* Add User */}
                   <section className="rounded-2xl border border-slate-200 p-3.5 space-y-3">
                     <div className="flex items-center gap-2 font-bold text-sm text-slate-900">
                       <UserPlus className="w-4 h-4 text-brandOrange" /> Add New User
@@ -853,7 +896,6 @@ export default function App() {
                     </form>
                   </section>
 
-                  {/* Roster */}
                   <section className="space-y-2">
                     <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
                       Users ({state.users.length})
@@ -945,7 +987,6 @@ export default function App() {
                 </button>
               </form>
 
-              {/* Quick demo account switcher */}
               <div className="rounded-2xl bg-slate-50 border border-slate-200 p-3.5 space-y-2">
                 <p className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
                   <UserCheck className="w-4 h-4 text-brandOrange" /> Switch Active Account (Demo)
