@@ -9,8 +9,8 @@ Place your 31 bank logo PNG files in this folder using these exact filenames:
  7. Bank of Abyssinia -> bank-of-abyssinia.png
  8. Berhan Bank S.C. -> berhan-bank.png
  9. Bunna Bank S.C. -> bunna-bank.png
-10. CBE -> cbe.png
-11. COOP -> coop.png
+10. CBE -> cbe.png (or CBE.png)
+11. COOP -> coop.png (or COOP.png)
 12. Dashen Bank S.C. -> dashen-bank.png
 13. Enat Bank S.C. -> enat-bank.png
 14. Gadaa Bank S.C. -> gadaa-bank.png
