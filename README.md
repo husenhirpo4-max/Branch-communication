@@ -1,5 +1,8 @@
-# BranchFeed — GitHub & Cloudflare Ready (v2)
+# BranchFeed — GitHub & Cloudflare Ready (v3)
 
-Updated Post menu with:
-- **What?** dropdown: `RTGS`, `Announcements`, `Commitments`, `Others` (plus any open categories added by Super Admin).
-- **RTGS flow**: `Incoming Rtgs` / `Outgoing Rtgs` → `From Bank` / `To Bank` → all 31 Ethiopian banks dropdown → Amount input → live preview and structured Feed card (`Incoming Rtgs`, `From/To`, `Amount`, `Branch`, `Contact`, `Manager`).
+## Bank Logo PNG Folder
+Store all 31 bank logo PNGs inside:
+
+`public/banks/`
+
+Cloudflare / Vite serves everything in `public/` at the root URL, so `public/banks/dashen-bank.png` becomes `/banks/dashen-bank.png`.
