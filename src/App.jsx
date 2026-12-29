@@ -52,18 +52,52 @@ const BANKS = [
   { name: "Zemen Bank S.C.", logo: "/banks/zemen-bank.png" }
 ];
 
-const BANK_LOGO_MAP = Object.fromEntries(BANKS.map((b) => [b.name, b.logo]));
+const BANK_CANDIDATES = {
+  'Abay Bank S.C.': ['/banks/abay-bank.png', '/Banks/abay-bank.png'],
+  'Addis Bank S.C.': ['/banks/addis-bank.png', '/Banks/addis-bank.png'],
+  'Ahadu Bank S.C.': ['/banks/ahadu-bank.png', '/Banks/ahadu-bank.png'],
+  'Amhara Bank S.C.': ['/banks/amhara-bank.png', '/Banks/amhara-bank.png'],
+  'Anbesa Bank': ['/banks/anbesa-bank.png', '/Banks/anbesa-bank.png'],
+  'Awash Bank S.C.': ['/banks/awash-bank.png', '/Banks/awash-bank.png'],
+  'Bank of Abyssinia': ['/banks/bank-of-abyssinia.png', '/Banks/bank-of-abyssinia.png'],
+  'Berhan Bank S.C.': ['/banks/berhan-bank.png', '/Banks/berhan-bank.png'],
+  'Bunna Bank S.C.': ['/banks/bunna-bank.png', '/Banks/bunna-bank.png'],
+  'CBE': ['/banks/CBE.png', '/banks/cbe.png', '/Banks/CBE.png', '/Banks/cbe.png'],
+  'COOP': ['/banks/COOP.png', '/banks/coop.png', '/Banks/COOP.png', '/Banks/coop.png'],
+  'Dashen Bank S.C.': ['/banks/dashen-bank.png', '/Banks/dashen-bank.png'],
+  'Enat Bank S.C.': ['/banks/enat-bank.png', '/Banks/enat-bank.png'],
+  'Gadaa Bank S.C.': ['/banks/gadaa-bank.png', '/Banks/gadaa-bank.png'],
+  'Global Bank S.C.': ['/banks/global-bank.png', '/Banks/global-bank.png'],
+  'Goh Betoch Bank S.C.': ['/banks/goh-betoch-bank.png', '/Banks/goh-betoch-bank.png'],
+  'Hibret Bank S.C.': ['/banks/hibret-bank.png', '/Banks/hibret-bank.png'],
+  'Hijra Bank S.C.': ['/banks/hijra-bank.png', '/Banks/hijra-bank.png'],
+  'Nib International Bank S.C.': ['/banks/nib-bank.png', '/Banks/nib-bank.png'],
+  'Omo Bank S.C.': ['/banks/omo-bank.png', '/Banks/omo-bank.png'],
+  'Oromia Bank S.C.': ['/banks/oromia-bank.png', '/Banks/oromia-bank.png'],
+  'Rammis Bank S.C.': ['/banks/rammis-bank.png', '/Banks/rammis-bank.png'],
+  'Shabelle Bank S.C.': ['/banks/shabelle-bank.png', '/Banks/shabelle-bank.png'],
+  'Sidama Bank S.C.': ['/banks/sidama-bank.png', '/Banks/sidama-bank.png'],
+  'Siinqee Bank S.C.': ['/banks/siinqee-bank.png', '/Banks/siinqee-bank.png'],
+  'Siket Bank S.C.': ['/banks/siket-bank.png', '/Banks/siket-bank.png'],
+  'Tsedey Bank S.C.': ['/banks/tsedey-bank.png', '/Banks/tsedey-bank.png'],
+  'Tsehay Bank S.C.': ['/banks/tsehay-bank.png', '/Banks/tsehay-bank.png'],
+  'Wegagen Bank S.C.': ['/banks/wegagen-bank.png', '/Banks/wegagen-bank.png'],
+  'ZamZam Bank S.C.': ['/banks/zamzam-bank.png', '/Banks/zamzam-bank.png'],
+  'Zemen Bank S.C.': ['/banks/zemen-bank.png', '/Banks/zemen-bank.png'],
+};
 
 function BankLogo({ bankName, size = 'md' }) {
-  const [failed, setFailed] = useState(false);
-  const src = BANK_LOGO_MAP[bankName];
+  const candidates = BANK_CANDIDATES[bankName] || [];
+  const [idx, setIdx] = useState(0);
   const dims = size === 'sm' ? 'w-10 h-10' : 'w-14 h-14';
 
   useEffect(() => {
-    setFailed(false);
+    setIdx(0);
   }, [bankName]);
 
-  if (!src || failed) {
+  const src = candidates[idx];
+
+  if (!src) {
     const initials = (bankName || 'BK')
       .split(' ')
       .slice(0, 2)
@@ -89,7 +123,7 @@ function BankLogo({ bankName, size = 'md' }) {
         src={src}
         alt={`${bankName} logo`}
         className="w-full h-full object-contain"
-        onError={() => setFailed(true)}
+        onError={() => setIdx((prev) => prev + 1)}
       />
     </div>
   );
