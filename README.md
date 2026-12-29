@@ -1,8 +1,4 @@
-# BranchFeed — GitHub & Cloudflare Ready (v3)
+# BranchFeed — GitHub & Cloudflare Ready (v6)
 
-## Bank Logo PNG Folder
-Store all 31 bank logo PNGs inside:
-
-`public/banks/`
-
-Cloudflare / Vite serves everything in `public/` at the root URL, so `public/banks/dashen-bank.png` becomes `/banks/dashen-bank.png`.
+1. Upload the 31 bank PNG logos into `public/banks/`.
+2. Push to `main` and deploy via Cloudflare Workers (`npx wrangler deploy`).

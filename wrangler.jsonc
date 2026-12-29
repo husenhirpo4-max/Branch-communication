@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "branchfeed-app",
+  "name": "branch-communication",
   "compatibility_date": "2026-12-29",
   "assets": {
     "directory": "./dist",
