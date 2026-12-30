@@ -508,8 +508,20 @@ export default function App() {
   });
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch {}
   }, [state]);
+
+
+
+  useEffect(() => {
+    if (rtgsType === 'Incoming Rtgs') {
+      setBankDirection('From Bank');
+    } else if (rtgsType === 'Outgoing Rtgs') {
+      setBankDirection('To Bank');
+    }
+  }, [rtgsType]);
+
+  const isSuperAdmin = currentUser?.role === 'super_admin' || currentUser?.username === 'hussienh';
 
   useEffect(() => {
     if (currentUser) {
@@ -524,16 +536,6 @@ export default function App() {
       }
     }
   }, [currentUser, isSuperAdmin, tab]);
-
-  useEffect(() => {
-    if (rtgsType === 'Incoming Rtgs') {
-      setBankDirection('From Bank');
-    } else if (rtgsType === 'Outgoing Rtgs') {
-      setBankDirection('To Bank');
-    }
-  }, [rtgsType]);
-
-  const isSuperAdmin = currentUser?.role === 'super_admin' || currentUser?.username === 'hussienh';
 
   const allCategoryNames = useMemo(() => {
     const names = new Set(DEFAULT_CATEGORIES);
@@ -1138,13 +1140,13 @@ export default function App() {
                 <span className="font-semibold">Amount:</span> {post.amount}
               </p>
               <p>
-                <span className="font-semibold">Branch:</span> {post.authorSnapshot.branchName}
+                <span className="font-semibold">Branch:</span> {(post.authorSnapshot?.branchName || '')}
               </p>
               <p>
-                <span className="font-semibold">Contact:</span> {post.authorSnapshot.contact}
+                <span className="font-semibold">Contact:</span> {(post.authorSnapshot?.contact || '')}
               </p>
               <p>
-                <span className="font-semibold">Manager:</span> {post.authorSnapshot.fullName}
+                <span className="font-semibold">Manager:</span> {(post.authorSnapshot?.fullName || '')}
               </p>
               {post.content && (
                 <p className="pt-1 text-slate-600 whitespace-pre-wrap">{post.content}</p>
@@ -1157,13 +1159,13 @@ export default function App() {
             <p className="whitespace-pre-wrap leading-relaxed">{post.content}</p>
             <div className="text-xs text-slate-500 pt-1">
               <p>
-                <span className="font-semibold">Branch:</span> {post.authorSnapshot.branchName}
+                <span className="font-semibold">Branch:</span> {(post.authorSnapshot?.branchName || '')}
               </p>
               <p>
-                <span className="font-semibold">Contact:</span> {post.authorSnapshot.contact}
+                <span className="font-semibold">Contact:</span> {(post.authorSnapshot?.contact || '')}
               </p>
               <p>
-                <span className="font-semibold">Manager:</span> {post.authorSnapshot.fullName}
+                <span className="font-semibold">Manager:</span> {(post.authorSnapshot?.fullName || '')}
               </p>
             </div>
           </div>
