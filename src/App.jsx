@@ -237,7 +237,7 @@ export default function App() {
     setGenerateError('');
     setIsGenerating(true);
     try {
-      const generated = await formatAnnouncementMessage(raw || subj, {
+      const generated = await formatAnnouncementMessage(raw, {
         subject: subj,
       });
       if (generated) {
@@ -273,7 +273,7 @@ export default function App() {
     } else if (effectiveType === 'Announcements' && !finalBody && cleanSubject) {
       setIsPublishing(true);
       try {
-        finalBody = (await formatAnnouncementMessage(cleanSubject, { subject: cleanSubject })) || '';
+        finalBody = (await formatAnnouncementMessage('', { subject: cleanSubject })) || '';
       } finally {
         setIsPublishing(false);
       }
@@ -628,7 +628,7 @@ export default function App() {
                         type="text"
                         value={announcementSubject}
                         onChange={(e) => setAnnouncementSubject(e.target.value)}
-                        placeholder="e.g., Next Month Campaign or Morning Meeting"
+                        placeholder="e.g., Happy new year all managers"
                         className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                       />
                     </div>
@@ -656,7 +656,7 @@ export default function App() {
                       onChange={(e) => setPostBody(e.target.value)}
                       placeholder={
                         isAnnouncementComposer
-                          ? 'Write a short message, tap Generate, review the result, then Publish...'
+                          ? 'Optional details (or leave blank and click Generate from Subject)...'
                           : 'Write your post...'
                       }
                       className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm whitespace-pre-line"
