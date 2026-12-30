@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { supabase } from './lib/supabase';
 
-const STORAGE_KEY = 'branchfeed_v12_state';
+const STORAGE_KEY = 'branchfeed_v14_state';
 const DEFAULT_CATEGORIES = ['RTGS', 'Announcements', 'Commitments', 'Others'];
 const DISCUSSION_CATEGORIES = new Set(['Announcements', 'Commitments', 'Others']);
 const REACTION_EMOJIS = ['👍', '✅', '👏', '❤️'];
@@ -114,7 +114,7 @@ const BANK_CANDIDATES = {
   'Ahadu Bank S.C.': ['/banks/ahadu-bank.png', '/Banks/ahadu-bank.png'],
   'Amhara Bank S.C.': ['/banks/amhara-bank.png', '/Banks/amhara-bank.png'],
   'Anbesa Bank': ['/banks/anbesa-bank.png', '/Banks/anbesa-bank.png'],
-  'Awash Bank S.C.': ['/banks/awash-bank.svg', '/banks/awash-bank.png', '/Banks/awash-bank.png'],
+  'Awash Bank S.C.': ['/banks/awash-bank.png', '/Banks/awash-bank.png'],
   'Bank of Abyssinia': ['/banks/bank-of-abyssinia.png', '/Banks/bank-of-abyssinia.png'],
   'Berhan Bank S.C.': ['/banks/berhan-bank.png', '/Banks/berhan-bank.png'],
   'Bunna Bank S.C.': ['/banks/bunna-bank.png', '/Banks/bunna-bank.png'],
@@ -188,27 +188,17 @@ function BankLogo({ bankName, size = 'md' }) {
 }
 
 
-function AwashBrandBadge({ className = 'w-9 h-9' }) {
+function AwashBrandBadge({ className = 'h-9 w-auto max-w-[140px]' }) {
   return (
     <div
-      className={`${className} rounded-full bg-white p-0.5 flex items-center justify-center shadow-sm border border-white/40 shrink-0 overflow-hidden`}
+      className={`${className} rounded-lg bg-white px-2 py-0.5 flex items-center justify-center shadow-sm border border-white/40 shrink-0 overflow-hidden`}
       title="Awash Bank — Nurturing Like The River"
     >
-      <svg viewBox="0 0 120 120" className="w-full h-full" aria-hidden="true">
-        <defs>
-          <clipPath id="awashHeaderClip">
-            <circle cx="60" cy="60" r="56" />
-          </clipPath>
-        </defs>
-        <g clipPath="url(#awashHeaderClip)">
-          <circle cx="60" cy="60" r="56" fill="#FFFFFF" />
-          <path d="M0 12 C38 8, 68 22, 120 34 L120 0 L0 0 Z" fill="#F37E22" />
-          <path d="M0 29 C40 26, 74 41, 120 54 L120 41 C72 26, 40 16, 0 19 Z" fill="#F37E22" />
-          <path d="M0 53 C42 50, 78 65, 120 77 L120 61 C76 48, 42 36, 0 39 Z" fill="#F37E22" />
-          <path d="M0 94 C42 74, 80 70, 120 82 L120 120 L0 120 Z" fill="#1C245C" />
-          <path d="M0 113 C44 93, 82 91, 120 103 L120 91 C80 79, 42 84, 0 103 Z" fill="#FFFFFF" />
-        </g>
-      </svg>
+      <img
+        src="/banks/awash-bank.png"
+        alt="Awash Bank"
+        className="h-full w-auto object-contain"
+      />
     </div>
   );
 }
