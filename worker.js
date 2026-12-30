@@ -1,78 +1,119 @@
+const MODELS = [
+  'gemini-2.5-flash',
+  'gemini-2.0-flash',
+  'gemini-1.5-flash',
+];
+
+function jsonResponse(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      'Content-Type': 'application/json',
+      'Cache-Control': 'no-store',
+    },
+  });
+}
+
+function buildPrompt(body, idea) {
+  const provided = String(body?.prompt || '').trim();
+  if (provided) return provided;
+  const branchName = String(body?.branchName || '').trim();
+  const managerName = String(body?.managerName || '').trim();
+  return [
+    'You are an executive banking communications writer for Awash Bank.',
+    'Rewrite the user idea into a polished, conceptual, professional announcement.',
+    'Rules:',
+    '- Match the salutation to the audience in the idea (e.g. "Dear All Managers," if managers are mentioned; otherwise "Dear All,").',
+    '- Write 2 to 3 clear, concise paragraphs with strong leadership/action expectations.',
+    '- End with a closing expectation line and "Thank you.".',
+    '- Do NOT copy raw grammar mistakes from the idea.',
+    '- Do NOT add markdown code fences, subject lines, or signatures.',
+    branchName ? `Branch: ${branchName}` : '',
+    managerName ? `Sender: ${managerName}` : '',
+    `Idea: ${idea}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    const apiKey = (env.GEMINI_API_KEY || env.GOOGLE_API_KEY || '').trim();
+
+    if (url.pathname === '/api/ai-status' && request.method === 'GET') {
+      return jsonResponse({
+        ok: true,
+        hasGeminiKey: Boolean(apiKey),
+        keySource: env.GEMINI_API_KEY
+          ? 'GEMINI_API_KEY'
+          : env.GOOGLE_API_KEY
+          ? 'GOOGLE_API_KEY'
+          : 'none',
+        models: MODELS,
+      });
+    }
 
     if (url.pathname === '/api/generate-announcement' && request.method === 'POST') {
       try {
-        const body = await request.json();
+        const body = await request.json().catch(() => ({}));
         const idea = String(body?.idea || '').trim();
 
         if (!idea) {
-          return new Response(JSON.stringify({ error: 'Idea is required' }), {
-            status: 400,
-            headers: { 'Content-Type': 'application/json' },
-          });
+          return jsonResponse({ error: 'Idea is required' }, 400);
         }
 
-        const apiKey = env.GEMINI_API_KEY;
         if (!apiKey) {
-          return new Response(JSON.stringify({ error: 'GEMINI_API_KEY not configured in Worker secrets' }), {
-            status: 500,
-            headers: { 'Content-Type': 'application/json' },
-          });
+          return jsonResponse(
+            {
+              error:
+                'Worker is running without GEMINI_API_KEY in env. Check Cloudflare Worker Settings -> Variables and secrets (and Version/Environment bindings).',
+            },
+            500
+          );
         }
 
-        const prompt = [
-          'Rewrite the following branch announcement idea into a clean, polite, professional message.',
-          'Follow this exact structure and tone:',
-          'Dear All,',
-          '',
-          '<clear announcement sentence(s)>',
-          '',
-          'Your presence and punctuality are highly appreciated.',
-          '',
-          'Thank you.',
-          'Do not add markdown code fences, subject lines, or extra headers.',
-          `Idea: ${idea}`,
-        ].join('\n');
+        const prompt = buildPrompt(body, idea);
+        let lastError = '';
 
-        const geminiRes = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
-            apiKey
-          )}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: prompt }] }],
-            }),
+        for (const model of MODELS) {
+          const geminiRes = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
+              apiKey
+            )}`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                contents: [{ parts: [{ text: prompt }] }],
+              }),
+            }
+          );
+
+          if (geminiRes.ok) {
+            const data = await geminiRes.json();
+            const text =
+              data?.candidates?.[0]?.content?.parts
+                ?.map((p) => p?.text || '')
+                .join('')
+                .trim() || '';
+
+            if (text) {
+              return jsonResponse({ text, source: 'gemini', model }, 200);
+            }
+            lastError = `${model} returned empty response`;
+          } else {
+            const errText = await geminiRes.text().catch(() => '');
+            lastError = `${model} (${geminiRes.status}): ${errText.slice(0, 220)}`;
           }
-        );
-
-        if (!geminiRes.ok) {
-          const errText = await geminiRes.text();
-          return new Response(JSON.stringify({ error: 'Gemini API failed', detail: errText }), {
-            status: 502,
-            headers: { 'Content-Type': 'application/json' },
-          });
         }
 
-        const data = await geminiRes.json();
-        const text =
-          data?.candidates?.[0]?.content?.parts
-            ?.map((p) => p?.text || '')
-            .join('')
-            .trim() || '';
-
-        return new Response(JSON.stringify({ text, source: 'gemini' }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        });
+        return jsonResponse(
+          { error: `Gemini API failed across models: ${lastError}` },
+          502
+        );
       } catch (err) {
-        return new Response(JSON.stringify({ error: String(err?.message || err) }), {
-          status: 500,
-          headers: { 'Content-Type': 'application/json' },
-        });
+        return jsonResponse({ error: String(err?.message || err) }, 500);
       }
     }
 
