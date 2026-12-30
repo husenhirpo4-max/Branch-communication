@@ -102,7 +102,10 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState('feed');
   const [postType, setPostType] = useState('Announcements');
+  const [announcementSubject, setAnnouncementSubject] = useState('');
   const [postBody, setPostBody] = useState('');
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [generateError, setGenerateError] = useState('');
   const [isPublishing, setIsPublishing] = useState(false);
   const [rtgsSubtype, setRtgsSubtype] = useState('Incoming Rtgs');
   const [selectedBank, setSelectedBank] = useState('Abay Bank S.C');
@@ -222,14 +225,41 @@ export default function App() {
     setActiveTab(found.role === 'super_admin' || found.username === 'hussienh' ? 'dash' : 'feed');
   };
 
+  const handleGenerateAnnouncement = async () => {
+    if (isGenerating || isPublishing) return;
+    const raw = postBody.trim();
+    const subj = announcementSubject.trim();
+    if (!raw && !subj) {
+      setGenerateError('Enter a subject or short message first.');
+      return;
+    }
+
+    setGenerateError('');
+    setIsGenerating(true);
+    try {
+      const generated = await formatAnnouncementMessage(raw || subj, {
+        subject: subj,
+      });
+      if (generated) {
+        setPostBody(generated);
+      }
+    } catch {
+      setGenerateError('Could not generate message. Please try again.');
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
   const handlePublish = async (e) => {
     e.preventDefault();
-    if (!currentUser || isPublishing) return;
+    if (!currentUser || isPublishing || isGenerating) return;
     const effectiveType = isSuperAdmin ? postType : 'Others';
 
     let finalBody = postBody.trim();
     let rtgsDirection = null;
     let bankName = null;
+    const cleanSubject =
+      effectiveType === 'Announcements' ? announcementSubject.trim() : '';
 
     if (effectiveType === 'Rtgs') {
       rtgsDirection = rtgsSubtype === 'Outgoing Rtgs' ? 'Outgoing' : 'Incoming';
@@ -240,11 +270,10 @@ export default function App() {
         amount: rtgsAmount,
         userProfile: currentUser,
       });
-    } else if (effectiveType === 'Announcements') {
-      if (!finalBody) return;
+    } else if (effectiveType === 'Announcements' && !finalBody && cleanSubject) {
       setIsPublishing(true);
       try {
-        finalBody = (await formatAnnouncementMessage(finalBody)) || finalBody;
+        finalBody = (await formatAnnouncementMessage(cleanSubject, { subject: cleanSubject })) || '';
       } finally {
         setIsPublishing(false);
       }
@@ -255,6 +284,7 @@ export default function App() {
     const newPost = {
       id: `p-${Date.now()}`,
       type: effectiveType,
+      subject: cleanSubject,
       rtgsDirection,
       bankName,
       amount: effectiveType === 'Rtgs' ? rtgsAmount : '',
@@ -271,6 +301,8 @@ export default function App() {
     insertPostToSupabase(newPost);
     addLog('PUBLISH_POST', `${effectiveType} by ${currentUser.username}`);
     setPostBody('');
+    setAnnouncementSubject('');
+    setGenerateError('');
 
     if (effectiveType === 'Rtgs') {
       setActiveTab(rtgsDirection === 'Outgoing' ? 'outgoing' : 'incoming');
@@ -457,6 +489,8 @@ export default function App() {
     (p) => p.type === 'Announcements' || p.type === 'Others'
   );
 
+  const isAnnouncementComposer = isSuperAdmin && postType === 'Announcements';
+
   return (
     <div className="min-h-screen bg-[#F5F7FB] pb-24">
       <AwashHeader
@@ -553,7 +587,10 @@ export default function App() {
                 </label>
                 <select
                   value={isSuperAdmin ? postType : 'Others'}
-                  onChange={(e) => setPostType(e.target.value)}
+                  onChange={(e) => {
+                    setPostType(e.target.value);
+                    setGenerateError('');
+                  }}
                   disabled={!isSuperAdmin}
                   className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm"
                 >
@@ -581,26 +618,62 @@ export default function App() {
                   userProfile={currentUser}
                 />
               ) : (
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Your Post
-                  </label>
-                  <textarea
-                    rows={5}
-                    value={postBody}
-                    onChange={(e) => setPostBody(e.target.value)}
-                    placeholder="Write your post..."
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                  />
+                <div className="space-y-3">
+                  {isAnnouncementComposer && (
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Subject
+                      </label>
+                      <input
+                        type="text"
+                        value={announcementSubject}
+                        onChange={(e) => setAnnouncementSubject(e.target.value)}
+                        placeholder="e.g., Next Month Campaign or Morning Meeting"
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                      />
+                    </div>
+                  )}
+
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Your Post
+                      </label>
+                      {isAnnouncementComposer && (
+                        <button
+                          type="button"
+                          onClick={handleGenerateAnnouncement}
+                          disabled={isGenerating || isPublishing}
+                          className="rounded-lg bg-[#E65100] px-3 py-1 text-xs font-semibold text-white hover:bg-[#cc4700] disabled:opacity-60"
+                        >
+                          {isGenerating ? 'Generating...' : 'Generate'}
+                        </button>
+                      )}
+                    </div>
+                    <textarea
+                      rows={6}
+                      value={postBody}
+                      onChange={(e) => setPostBody(e.target.value)}
+                      placeholder={
+                        isAnnouncementComposer
+                          ? 'Write a short message, tap Generate, review the result, then Publish...'
+                          : 'Write your post...'
+                      }
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm whitespace-pre-line"
+                    />
+                    {generateError && (
+                      <div className="mt-1 text-xs text-red-600">{generateError}</div>
+                    )}
+                  </div>
                 </div>
               )}
 
               <button
                 type="submit"
-                disabled={isPublishing}
+                disabled={isPublishing || isGenerating}
                 className="w-full rounded-xl bg-[#26399A] py-2.5 text-sm font-semibold text-white hover:bg-[#1f2f80] disabled:opacity-60"
               >
-                {isPublishing ? 'Formatting Announcement...' : 'Publish'}
+                {isPublishing ? 'Publishing...' : 'Publish'}
               </button>
             </div>
           </form>
