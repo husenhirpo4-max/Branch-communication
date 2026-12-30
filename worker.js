@@ -24,26 +24,57 @@ function stripMarkdownFences(text) {
   return String(text || '')
     .replace(/^```[a-zA-Z]*\n?/g, '')
     .replace(/\n?```$/g, '')
+    .replace(/^(output|message|announcement)\s*:\s*/i, '')
     .trim();
 }
 
-function buildPrompt(body, idea) {
-  const provided = String(body?.prompt || '').trim();
-  if (provided) return provided;
-  const branchName = String(body?.branchName || '').trim();
-  const managerName = String(body?.managerName || '').trim();
+function normalizeText(value) {
+  return String(value || '').replace(/\s+/g, ' ').trim();
+}
+
+function buildPrompt(body) {
+  const subject = normalizeText(body?.subject || body?.idea || '');
+  const optionalNote = normalizeText(body?.note || '');
+  const branchName = normalizeText(body?.branchName || '');
+  const managerName = normalizeText(body?.managerName || '');
+
   return [
     'You are an executive banking communications writer for Awash Bank.',
-    'Rewrite the user idea into a polished, conceptual, professional announcement.',
-    'Rules:',
-    '- Match the salutation to the audience in the idea (e.g. "Dear All Managers," if managers are mentioned; otherwise "Dear All,").',
-    '- Write 2 to 3 clear, concise paragraphs with strong leadership/action expectations.',
-    '- End with a closing expectation line and "Thank you.".',
-    '- Do NOT copy raw grammar mistakes from the idea.',
-    '- Do NOT add markdown code fences, subject lines, or signatures.',
+    'PRIMARY RULE: Treat the Subject as the main prompt and source of truth for audience, occasion, tone, and intent.',
+    'OPTIONAL CONTEXT RULE: Only include concrete details from Optional Note (such as dates, times, venues, targets, or instructions) if they fit the Subject without contradicting it. If empty or conflicting, ignore it.',
+    'Output rules:',
+    '- Return ONLY the final announcement text (no markdown fences, no subject labels, no commentary, no signatures).',
+    '- Write warm, polished, grammatically flawless, conceptual paragraphs separated by blank lines.',
+    '- Adapt the greeting and closing naturally to the occasion (e.g., celebratory for New Year/holidays, welcoming for meetings/onboarding, action-oriented for campaigns/directives).',
+    '- Never paste the raw Subject awkwardly into a robotic line like "Please be informed regarding [Subject]".',
+    '',
+    'Style reference 1 (Welcome to meeting):',
+    'Subject: "Welcome all branch managers to meeting"',
+    'Output:',
+    'Dear All Branch Managers,',
+    '',
+    'You are all warmly welcome to today’s meeting. Your presence, active participation, and valuable contributions are highly appreciated.',
+    '',
+    'Let us have a productive and fruitful discussion focused on our priorities, challenges, and strategies for achieving better results.',
+    '',
+    'Once again, welcome everyone!',
+    '',
+    'Style reference 2 (New Year):',
+    'Subject: "Happy new year all managers"',
+    'Output:',
+    'Happy New Year, Dear Managers!',
+    '',
+    'Wishing you all a prosperous, successful, and rewarding New Year filled with good health, renewed energy, and remarkable achievements.',
+    '',
+    'May this new year bring us stronger teamwork, greater commitment, and outstanding performance as we work together toward achieving our organizational goals.',
+    '',
+    'Wishing you and your families a wonderful New Year!',
+    '',
+    'Happy New Year!',
     branchName ? `Branch: ${branchName}` : '',
     managerName ? `Sender: ${managerName}` : '',
-    `Idea: ${idea}`,
+    `Subject: ${subject}`,
+    `Optional Note: ${optionalNote}`,
   ]
     .filter(Boolean)
     .join('\n');
@@ -62,6 +93,7 @@ async function callGemini(apiKey, prompt) {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: { temperature: 0.4 },
           }),
         }
       );
@@ -107,7 +139,7 @@ async function callPollinations(apiKey, prompt) {
             },
             { role: 'user', content: prompt },
           ],
-          temperature: 0.35,
+          temperature: 0.4,
         }),
       });
       if (res.ok) {
@@ -153,12 +185,15 @@ export default {
     if (url.pathname === '/api/generate-announcement' && request.method === 'POST') {
       try {
         const body = await request.json().catch(() => ({}));
-        const idea = String(body?.idea || '').trim();
+        const subject = normalizeText(body?.subject || '');
+        const note = normalizeText(body?.note || '');
+        const idea = normalizeText(body?.idea || subject || note);
+
         if (!idea) {
-          return jsonResponse({ error: 'Idea is required' }, 400);
+          return jsonResponse({ error: 'Subject or idea is required' }, 400);
         }
 
-        const prompt = buildPrompt(body, idea);
+        const prompt = buildPrompt({ ...body, subject: subject || idea, note });
         const preferred = String(body?.preferredProvider || 'auto').toLowerCase();
         const errors = [];
 
