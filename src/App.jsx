@@ -13,7 +13,6 @@ import {
   deletePostFromSupabase,
 } from './lib/store.js';
 
-
 const STORAGE_USERS = 'bc_v28_users';
 const STORAGE_POSTS = 'bc_v28_posts';
 const STORAGE_LOGS = 'bc_v28_logs';
@@ -22,7 +21,7 @@ const STORAGE_SESSION = 'bc_v28_session';
 const DEFAULT_USERS = [
   {
     username: 'hussienh',
-    password: 'ChangeMe123!',
+    password: '4105',
     fullName: 'Hussien Hirpo Boke',
     branch: 'Arsi Negele',
     contact: '0911223344',
@@ -99,7 +98,6 @@ export default function App() {
   useEffect(() => localStorage.setItem(STORAGE_POSTS, JSON.stringify(posts)), [posts]);
   useEffect(() => localStorage.setItem(STORAGE_LOGS, JSON.stringify(logs)), [logs]);
   useEffect(() => localStorage.setItem(STORAGE_SESSION, JSON.stringify(currentUser)), [currentUser]);
-
 
   useEffect(() => {
     let active = true;
@@ -179,10 +177,12 @@ export default function App() {
 
   const handleLogin = (e) => {
     e.preventDefault();
+    const normalizedUsername = loginUsername.trim().toLowerCase();
+    const normalizedPassword = loginPassword.trim();
     const found = users.find(
       (u) =>
-        u.username.toLowerCase() === loginUsername.trim().toLowerCase() &&
-        u.password === loginPassword
+        u.username.toLowerCase() === normalizedUsername &&
+        String(u.password).trim() === normalizedPassword
     );
     if (!found) {
       setLoginError('Invalid username or password.');
@@ -220,6 +220,7 @@ export default function App() {
       type: effectiveType,
       rtgsDirection,
       bankName,
+      amount: effectiveType === 'Rtgs' ? rtgsAmount : '',
       author: currentUser.username,
       body: finalBody,
       createdAt: Date.now(),
@@ -243,8 +244,8 @@ export default function App() {
 
   const handleToggleReaction = (postId, key) => {
     if (!currentUser) return;
-    setPosts((prev) =>
-      prev.map((p) => {
+    setPosts((prev) => {
+      const next = prev.map((p) => {
         if (p.id !== postId) return p;
         const curr = p.reactions || { like: [], love: [] };
         const list = curr[key] || [];
@@ -252,22 +253,30 @@ export default function App() {
           ? list.filter((u) => u !== currentUser.username)
           : [...list, currentUser.username];
         return { ...p, reactions: { ...curr, [key]: nextList } };
-      })
-    );
+      });
+      const updated = next.find((p) => p.id === postId);
+      if (updated) updatePostInSupabase(updated);
+      return next;
+    });
   };
 
   const handleClearAllReactions = (postId) => {
     if (!isSuperAdmin) return;
-    setPosts((prev) =>
-      prev.map((p) => (p.id === postId ? { ...p, reactions: { like: [], love: [] } } : p))
-    );
+    setPosts((prev) => {
+      const next = prev.map((p) =>
+        p.id === postId ? { ...p, reactions: { like: [], love: [] } } : p
+      );
+      const updated = next.find((p) => p.id === postId);
+      if (updated) updatePostInSupabase(updated);
+      return next;
+    });
     addLog('CLEAR_REACTIONS', `Post ${postId}`);
   };
 
   const handleAddReply = (postId, text) => {
     if (!currentUser) return;
-    setPosts((prev) =>
-      prev.map((p) =>
+    setPosts((prev) => {
+      const next = prev.map((p) =>
         p.id === postId
           ? {
               ...p,
@@ -277,8 +286,11 @@ export default function App() {
               ],
             }
           : p
-      )
-    );
+      );
+      const updated = next.find((p) => p.id === postId);
+      if (updated) updatePostInSupabase(updated);
+      return next;
+    });
   };
 
   const handleEditPost = (postId, body) => {
@@ -301,27 +313,33 @@ export default function App() {
 
   const handleEditReply = (postId, replyId, text) => {
     if (!isSuperAdmin) return;
-    setPosts((prev) =>
-      prev.map((p) =>
+    setPosts((prev) => {
+      const next = prev.map((p) =>
         p.id === postId
           ? {
               ...p,
               replies: (p.replies || []).map((r) => (r.id === replyId ? { ...r, text } : r)),
             }
           : p
-      )
-    );
+      );
+      const updated = next.find((p) => p.id === postId);
+      if (updated) updatePostInSupabase(updated);
+      return next;
+    });
   };
 
   const handleDeleteReply = (postId, replyId) => {
     if (!isSuperAdmin) return;
-    setPosts((prev) =>
-      prev.map((p) =>
+    setPosts((prev) => {
+      const next = prev.map((p) =>
         p.id === postId
           ? { ...p, replies: (p.replies || []).filter((r) => r.id !== replyId) }
           : p
-      )
-    );
+      );
+      const updated = next.find((p) => p.id === postId);
+      if (updated) updatePostInSupabase(updated);
+      return next;
+    });
   };
 
   const handleCreateUser = (userObj) => {
