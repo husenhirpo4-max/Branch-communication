@@ -21,8 +21,31 @@ import {
 } from 'lucide-react';
 import { supabase } from './lib/supabase';
 
-const STORAGE_KEY = 'branchfeed_v9_state';
+const STORAGE_KEY = 'branchfeed_v10_state';
 const DEFAULT_CATEGORIES = ['RTGS', 'Announcements', 'Commitments', 'Others'];
+
+function formatAmountInput(raw) {
+  const cleaned = String(raw || '').replace(/[^0-9.]/g, '');
+  if (!cleaned) return '';
+  const parts = cleaned.split('.');
+  const intPart = parts[0].replace(/^0+(?=\d)/, '') || '0';
+  const formattedInt = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  if (parts.length > 1) {
+    const decPart = parts.slice(1).join('').slice(0, 2);
+    return `${formattedInt}.${decPart}`;
+  }
+  return formattedInt;
+}
+
+function finalizeAmount(raw) {
+  const cleaned = String(raw || '').replace(/,/g, '').trim();
+  const num = Number(cleaned);
+  if (!cleaned || Number.isNaN(num)) return String(raw || '').trim();
+  return num.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
 
 const BANKS = [
   { name: "Abay Bank S.C.", logo: "/banks/abay-bank.png" },
@@ -243,9 +266,7 @@ function normalizeUser(u) {
     role: isSuper ? 'super_admin' : 'user',
     permissions: isSuper
       ? Array.from(new Set([...DEFAULT_CATEGORIES, ...(u.permissions || [])]))
-      : Array.isArray(u.permissions)
-        ? u.permissions
-        : ['RTGS'],
+      : Array.from(new Set(['RTGS', ...(Array.isArray(u.permissions) ? u.permissions : [])])),
     active: u.active !== false,
   };
 }
@@ -456,8 +477,10 @@ export default function App() {
     if (isSuperAdmin) {
       return allCategoryNames.filter((cat) => openTitles.size === 0 || openTitles.has(cat) || DEFAULT_CATEGORIES.includes(cat));
     }
-    const userPerms = new Set(currentUser.permissions || []);
-    return allCategoryNames.filter((cat) => userPerms.has(cat) && openTitles.has(cat));
+    const userPerms = new Set(['RTGS', ...(currentUser.permissions || [])]);
+    return allCategoryNames.filter(
+      (cat) => (cat === 'RTGS' || userPerms.has(cat)) && (openTitles.size === 0 || openTitles.has(cat) || cat === 'RTGS')
+    );
   }, [currentUser, isSuperAdmin, state.topics, allCategoryNames]);
 
   useEffect(() => {
@@ -507,7 +530,9 @@ export default function App() {
     }
 
     const hasPermission =
-      isSuperAdmin || (Array.isArray(currentUser.permissions) && currentUser.permissions.includes(whatCategory));
+      isSuperAdmin ||
+      whatCategory === 'RTGS' ||
+      (Array.isArray(currentUser.permissions) && currentUser.permissions.includes(whatCategory));
 
     if (!hasPermission) {
       return notify(`You do not have access to post in ${whatCategory}.`);
@@ -528,7 +553,7 @@ export default function App() {
       rtgsType: whatCategory === 'RTGS' ? rtgsType : '',
       bankDirection: whatCategory === 'RTGS' ? bankDirection : '',
       bankName: whatCategory === 'RTGS' ? selectedBank : '',
-      amount: whatCategory === 'RTGS' ? rtgsAmount.trim() : '',
+      amount: whatCategory === 'RTGS' ? finalizeAmount(rtgsAmount) : '',
       content: composeText.trim(),
       authorId: currentUser.id,
       authorUsername: currentUser.username,
@@ -1174,8 +1199,9 @@ export default function App() {
                               type="text"
                               inputMode="decimal"
                               value={rtgsAmount}
-                              onChange={(e) => setRtgsAmount(e.target.value)}
-                              placeholder="e.g., 1,500,000.00"
+                              onChange={(e) => setRtgsAmount(formatAmountInput(e.target.value))}
+                              onBlur={() => setRtgsAmount((prev) => (prev ? finalizeAmount(prev) : ''))}
+                              placeholder="e.g., 1,000.00"
                               className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brandNavy"
                             />
                           </div>
@@ -1198,7 +1224,7 @@ export default function App() {
                                 <span className="font-semibold">{bankLabelPrefix}:</span> {selectedBank}
                               </p>
                               <p>
-                                <span className="font-semibold">Amount:</span> {rtgsAmount || '—'}
+                                <span className="font-semibold">Amount:</span> {rtgsAmount ? finalizeAmount(rtgsAmount) : '—'}
                               </p>
                               <p>
                                 <span className="font-semibold">Branch:</span> {currentUser.branchName}
@@ -1382,7 +1408,8 @@ export default function App() {
                           <p className="text-xs font-semibold text-slate-700">Posting Access:</p>
                           <div className="grid grid-cols-2 gap-1.5">
                             {allCategoryNames.map((perm) => {
-                              const checked = newUser.permissions.includes(perm);
+                              const isRtgsPerm = perm === 'RTGS';
+                              const checked = isRtgsPerm || newUser.permissions.includes(perm);
                               return (
                                 <label
                                   key={perm}
@@ -1391,9 +1418,10 @@ export default function App() {
                                   <input
                                     type="checkbox"
                                     checked={checked}
+                                    disabled={isRtgsPerm}
                                     onChange={() => toggleNewUserPermission(perm)}
                                   />
-                                  <span className="truncate">{perm}</span>
+                                  <span className="truncate">{perm}{isRtgsPerm ? ' (Default)' : ''}</span>
                                 </label>
                               );
                             })}
@@ -1452,20 +1480,22 @@ export default function App() {
                             <div className="space-y-2 pt-1 border-t border-slate-100">
                               <div className="grid grid-cols-2 gap-1.5">
                                 {allCategoryNames.map((perm) => {
-                                  const active = (u.permissions || []).includes(perm);
+                                  const isRtgsPerm = perm === 'RTGS';
+                                  const active = isRtgsPerm || (u.permissions || []).includes(perm);
                                   return (
                                     <button
                                       key={perm}
                                       type="button"
+                                      disabled={isRtgsPerm}
                                       onClick={() => toggleExistingUserPermission(u.id, perm)}
                                       className={`px-2 py-1 rounded-lg text-[11px] font-semibold border text-left ${
                                         active
                                           ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
                                           : 'bg-slate-50 border-slate-200 text-slate-500'
-                                      }`}
+                                      } ${isRtgsPerm ? 'opacity-80 cursor-default' : ''}`}
                                     >
-                                      {active ? '✓ ' : '+ '}
-                                      {perm}
+                                      {isRtgsPerm ? '✓ ' : active ? '✓ ' : '+ '}
+                                      {perm}{isRtgsPerm ? ' (Default)' : ''}
                                     </button>
                                   );
                                 })}
