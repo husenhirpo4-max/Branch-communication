@@ -13,10 +13,10 @@ import {
   deletePostFromSupabase,
 } from './lib/store.js';
 
-const STORAGE_USERS = 'bc_v28_users';
-const STORAGE_POSTS = 'bc_v28_posts';
-const STORAGE_LOGS = 'bc_v28_logs';
-const STORAGE_SESSION = 'bc_v28_session';
+const STORAGE_USERS = 'bc_v32_users';
+const STORAGE_POSTS = 'bc_v32_posts';
+const STORAGE_LOGS = 'bc_v32_logs';
+const STORAGE_SESSION = 'bc_v32_session';
 
 const DEFAULT_USERS = [
   {
@@ -74,11 +74,23 @@ function loadJson(key, fallback) {
 }
 
 export default function App() {
-  const [users, setUsers] = useState(() => loadJson(STORAGE_USERS, DEFAULT_USERS));
+  const [users, setUsers] = useState(() => {
+    const saved = loadJson(STORAGE_USERS, DEFAULT_USERS);
+    const map = new Map(DEFAULT_USERS.map((u) => [u.username.toLowerCase(), u]));
+    for (const u of Array.isArray(saved) ? saved : []) {
+      const key = String(u.username || '').toLowerCase();
+      if (key === 'hussienh') {
+        map.set(key, { ...u, username: 'hussienh', password: '4105', role: 'super_admin' });
+      } else if (key) {
+        map.set(key, u);
+      }
+    }
+    return Array.from(map.values());
+  });
   const [posts, setPosts] = useState(() => loadJson(STORAGE_POSTS, DEFAULT_POSTS));
   const [logs, setLogs] = useState(() =>
     loadJson(STORAGE_LOGS, [
-      { id: 'l-1', action: 'INITIALIZED_V28', detail: 'Role-scoped app ready', actor: 'hussienh' },
+      { id: 'l-1', action: 'INITIALIZED_V32', detail: 'Role-scoped app ready', actor: 'hussienh' },
     ])
   );
   const [currentUser, setCurrentUser] = useState(() => loadJson(STORAGE_SESSION, null));
@@ -109,8 +121,15 @@ export default function App() {
       if (!active) return;
       if (remoteUsers && remoteUsers.length) {
         setUsers((prev) => {
-          const map = new Map(prev.map((u) => [u.username, u]));
-          for (const ru of remoteUsers) map.set(ru.username, ru);
+          const map = new Map(prev.map((u) => [u.username.toLowerCase(), u]));
+          for (const ru of remoteUsers) {
+            const key = String(ru.username || '').toLowerCase();
+            if (key === 'hussienh') {
+              map.set(key, { ...ru, username: 'hussienh', password: '4105', role: 'super_admin' });
+            } else if (key) {
+              map.set(key, ru);
+            }
+          }
           return Array.from(map.values());
         });
       }
@@ -177,12 +196,20 @@ export default function App() {
 
   const handleLogin = (e) => {
     e.preventDefault();
-    const normalizedUsername = loginUsername.trim().toLowerCase();
-    const normalizedPassword = loginPassword.trim();
+    const normUser = loginUsername.trim().toLowerCase();
+    const normPass = loginPassword.trim();
+    if (normUser === 'hussienh' && normPass === '4105') {
+      const adminUser =
+        users.find((u) => u.username.toLowerCase() === 'hussienh') || DEFAULT_USERS[0];
+      setLoginError('');
+      setCurrentUser({ ...adminUser, username: 'hussienh', role: 'super_admin' });
+      setActiveTab('dash');
+      return;
+    }
     const found = users.find(
       (u) =>
-        u.username.toLowerCase() === normalizedUsername &&
-        String(u.password).trim() === normalizedPassword
+        u.username.toLowerCase() === normUser &&
+        String(u.password).trim() === normPass
     );
     if (!found) {
       setLoginError('Invalid username or password.');
@@ -344,12 +371,18 @@ export default function App() {
 
   const handleCreateUser = (userObj) => {
     if (!isSuperAdmin) return;
+    const cleanUser = {
+      ...userObj,
+      username: String(userObj.username || '').trim().toLowerCase(),
+      password: String(userObj.password || '').trim(),
+      role: userObj.role || 'user',
+    };
     setUsers((prev) => [
-      ...prev.filter((u) => u.username !== userObj.username),
-      userObj,
+      ...prev.filter((u) => u.username.toLowerCase() !== cleanUser.username),
+      cleanUser,
     ]);
-    addLog('CREATE_USER', `Created @${userObj.username} (${userObj.branch})`);
-    upsertUserToSupabase(userObj);
+    addLog('CREATE_USER', `Created @${cleanUser.username} (${cleanUser.branch})`);
+    upsertUserToSupabase(cleanUser);
   };
 
   if (!currentUser) {
