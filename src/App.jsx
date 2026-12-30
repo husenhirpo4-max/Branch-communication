@@ -22,7 +22,7 @@ import {
 import { supabase } from './lib/supabase';
 import { generateAnnouncementFromIdea } from './lib/ai';
 
-const STORAGE_KEY = 'branchfeed_v19_state';
+const STORAGE_KEY = 'branchfeed_v20_state';
 const DEFAULT_CATEGORIES = ['RTGS', 'Announcements', 'Commitments', 'Others'];
 const DISCUSSION_CATEGORIES = new Set(['Announcements', 'Commitments', 'Others']);
 const REACTION_EMOJIS = ['👍', '✅', '👏', '❤️'];
@@ -1492,18 +1492,14 @@ export default function App() {
     return (
       <div className="h-[100dvh] w-full overflow-hidden bg-white flex flex-col justify-between max-w-md mx-auto">
         <div className="flex-1 flex flex-col">
-          <div className="bg-gradient-to-r from-[#1C245C] via-[#232d73] to-[#F37E22] text-white px-5 pt-8 pb-7 space-y-3">
-            <div className="flex items-center gap-3">
-              <AwashBrandBadge className="h-11 w-auto max-w-[136px]" />
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5">
-                  <Lock className="w-4 h-4 text-orange-200 shrink-0" />
-                  <h1 className="text-lg font-bold tracking-tight leading-snug truncate">
-                    Branch Communications
-                  </h1>
-                </div>
-              </div>
-            </div>
+          <div className="bg-gradient-to-r from-[#1C245C] via-[#232d73] to-[#F37E22] text-white px-5 py-4 flex items-center justify-center shadow">
+            <h1 className="text-base font-bold tracking-tight text-center">
+              Branch Communications
+            </h1>
+          </div>
+
+          <div className="pt-6 pb-2 flex items-center justify-center">
+            <AwashBrandBadge className="h-14 w-auto max-w-[190px]" />
           </div>
 
           <form onSubmit={handleLogin} className="p-5 sm:p-6 space-y-4 flex-1 flex flex-col justify-center">
@@ -1553,37 +1549,36 @@ export default function App() {
     <div className="h-[100dvh] w-full overflow-hidden bg-slate-100 flex justify-center touch-pan-y">
       <div className="w-full max-w-md h-[100dvh] bg-white shadow-xl flex flex-col relative overflow-hidden">
         {/* Header */}
-        <header className="sticky top-0 z-20 bg-gradient-to-r from-[#1C245C] via-[#232d73] to-[#F37E22] text-white px-4 py-3.5 flex items-center justify-between shadow">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <AwashBrandBadge className="w-9 h-9" />
-            <div className="min-w-0">
-              <span className="block font-bold text-base leading-tight tracking-tight truncate">
-                Branch Communications
-              </span>
-              <p className="text-xs text-blue-50 truncate max-w-[235px]">
-                {currentUser.fullName}, {currentUser.branchName}
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-1.5">
+        <header className="sticky top-0 z-20 bg-gradient-to-r from-[#1C245C] via-[#232d73] to-[#F37E22] text-white px-4 py-3 flex items-center justify-between shadow">
+          <div className="w-16" />
+          <span className="font-bold text-base leading-tight tracking-tight text-center truncate">
+            Branch Communications
+          </span>
+          <div className="flex items-center gap-1 w-16 justify-end">
             <button
               type="button"
               onClick={() => setTab('profile')}
-              className="p-2 rounded-full bg-white/10 hover:bg-white/20 transition"
+              className="p-1.5 rounded-full bg-white/10 hover:bg-white/20 transition"
               title="Profile"
             >
-              <Users className="w-5 h-5" />
+              <Users className="w-4 h-4" />
             </button>
             <button
               type="button"
               onClick={handleLogout}
-              className="p-2 rounded-full bg-white/10 hover:bg-white/20 transition"
+              className="p-1.5 rounded-full bg-white/10 hover:bg-white/20 transition"
               title="Sign Out"
             >
-              <LogOut className="w-5 h-5" />
+              <LogOut className="w-4 h-4" />
             </button>
           </div>
         </header>
+        <div className="bg-white border-b border-slate-100 py-2 px-4 flex flex-col items-center justify-center">
+          <AwashBrandBadge className="h-10 w-auto max-w-[160px]" />
+          <p className="text-[11px] text-slate-500 truncate mt-0.5">
+            {currentUser.fullName}, {currentUser.branchName}
+          </p>
+        </div>
 
         {/* Toast */}
         {toast && (
