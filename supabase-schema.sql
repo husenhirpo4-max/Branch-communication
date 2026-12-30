@@ -36,9 +36,16 @@ create table if not exists public.bf_posts (
   author_username text not null default '',
   author_snapshot jsonb not null default '{}'::jsonb,
   pinned boolean not null default false,
+  expires_at timestamptz,
+  reactions jsonb not null default '{}'::jsonb,
+  replies jsonb not null default '[]'::jsonb,
   created_at text not null default '',
   inserted_at timestamptz not null default now()
 );
+
+alter table public.bf_posts add column if not exists expires_at timestamptz;
+alter table public.bf_posts add column if not exists reactions jsonb not null default '{}'::jsonb;
+alter table public.bf_posts add column if not exists replies jsonb not null default '[]'::jsonb;
 
 insert into public.bf_users (username, password, full_name, branch_name, contact, position, role, permissions)
 values (
