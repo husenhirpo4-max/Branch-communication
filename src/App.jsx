@@ -4,6 +4,7 @@ import BottomNav from './components/BottomNav.jsx';
 import RtgsComposer, { buildRtgsPostText } from './components/RtgsComposer.jsx';
 import PostCardWithEngagement from './components/PostCardWithEngagement.jsx';
 import SuperAdminUserCreator from './components/SuperAdminUserCreator.jsx';
+import { formatAnnouncementMessage } from './utils/formatAnnouncement.js';
 import {
   loadUsersFromSupabase,
   upsertUserToSupabase,
@@ -102,6 +103,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('feed');
   const [postType, setPostType] = useState('Announcements');
   const [postBody, setPostBody] = useState('');
+  const [isPublishing, setIsPublishing] = useState(false);
   const [rtgsSubtype, setRtgsSubtype] = useState('Incoming Rtgs');
   const [selectedBank, setSelectedBank] = useState('Abay Bank S.C');
   const [rtgsAmount, setRtgsAmount] = useState('1,000.00');
@@ -220,9 +222,9 @@ export default function App() {
     setActiveTab(found.role === 'super_admin' || found.username === 'hussienh' ? 'dash' : 'feed');
   };
 
-  const handlePublish = (e) => {
+  const handlePublish = async (e) => {
     e.preventDefault();
-    if (!currentUser) return;
+    if (!currentUser || isPublishing) return;
     const effectiveType = isSuperAdmin ? postType : 'Others';
 
     let finalBody = postBody.trim();
@@ -238,6 +240,14 @@ export default function App() {
         amount: rtgsAmount,
         userProfile: currentUser,
       });
+    } else if (effectiveType === 'Announcements') {
+      if (!finalBody) return;
+      setIsPublishing(true);
+      try {
+        finalBody = (await formatAnnouncementMessage(finalBody)) || finalBody;
+      } finally {
+        setIsPublishing(false);
+      }
     }
 
     if (!finalBody) return;
@@ -587,9 +597,10 @@ export default function App() {
 
               <button
                 type="submit"
-                className="w-full rounded-xl bg-[#26399A] py-2.5 text-sm font-semibold text-white hover:bg-[#1f2f80]"
+                disabled={isPublishing}
+                className="w-full rounded-xl bg-[#26399A] py-2.5 text-sm font-semibold text-white hover:bg-[#1f2f80] disabled:opacity-60"
               >
-                Publish
+                {isPublishing ? 'Formatting Announcement...' : 'Publish'}
               </button>
             </div>
           </form>
