@@ -5,8 +5,8 @@ const GEMINI_API_KEY =
 
 const CLIENT_MODELS = [
   'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
   'gemini-2.0-flash',
-  'gemini-1.5-flash',
 ];
 
 function detectGreeting(idea) {
@@ -23,17 +23,28 @@ function detectGreeting(idea) {
   return 'Dear All,';
 }
 
+function stripMarkdownFences(text) {
+  return String(text || '')
+    .replace(/^```[a-zA-Z]*\n?/g, '')
+    .replace(/\n?```$/g, '')
+    .trim();
+}
+
 function buildConceptualDraft(idea) {
   const raw = String(idea || '').trim();
   const lower = raw.toLowerCase();
   const greeting = detectGreeting(raw);
 
-  if (lower.includes('campaign') && (lower.includes('manager') || lower.includes('ready') || lower.includes('prepared'))) {
-    const timePhrase = lower.includes('next month') || lower.includes('upcoming month')
-      ? "upcoming month's campaign"
-      : lower.includes('tomorrow')
-      ? "tomorrow's campaign"
-      : 'the upcoming campaign';
+  if (
+    lower.includes('campaign') &&
+    (lower.includes('manager') || lower.includes('ready') || lower.includes('prepared'))
+  ) {
+    const timePhrase =
+      lower.includes('next month') || lower.includes('upcoming month')
+        ? "upcoming month's campaign"
+        : lower.includes('tomorrow')
+        ? "tomorrow's campaign"
+        : 'the upcoming campaign';
     return [
       greeting,
       `Please be prepared for the ${timePhrase}. Ensure that your respective teams are well organized, adequately prepared, and ready to actively participate in achieving our campaign targets.`,
@@ -43,7 +54,10 @@ function buildConceptualDraft(idea) {
     ].join('\n\n');
   }
 
-  if (lower.includes('deposit') && (lower.includes('competition') || lower.includes('target') || lower.includes('mobilization'))) {
+  if (
+    lower.includes('deposit') &&
+    (lower.includes('competition') || lower.includes('target') || lower.includes('mobilization'))
+  ) {
     return [
       greeting,
       'Please be prepared for the upcoming deposit mobilization competition. Ensure that all teams are well organized, focused on customer outreach, and ready to achieve our branch targets.',
@@ -53,10 +67,11 @@ function buildConceptualDraft(idea) {
     ].join('\n\n');
   }
 
-  if (lower.includes('meeting') && lower.includes('tomorrow morning')) {
+  if (lower.includes('meeting') && (lower.includes('tomorrow') || lower.includes('morning'))) {
+    const timing = lower.includes('tomorrow morning') ? 'tomorrow morning' : 'tomorrow';
     return [
       greeting,
-      'Please be informed that there will be a meeting tomorrow morning. All concerned staff members are expected to attend on time.',
+      `Please be informed that there will be a meeting ${timing}. All concerned staff members are expected to attend on time.`,
       'Your presence and punctuality are highly appreciated.',
       'Thank you.',
     ].join('\n\n');
@@ -73,7 +88,7 @@ function buildConceptualDraft(idea) {
     .replace(/\bready for\b/gi, 'prepared for')
     .replace(/[.!?]+$/, '');
 
-  const lowerBody = normalized.charAt(0).toLowerCase() + normalized.slice(1);
+  const lowerBody = normalized ? normalized.charAt(0).toLowerCase() + normalized.slice(1) : '';
   const body = lowerBody
     ? `Please be informed regarding ${lowerBody}. All concerned staff members are expected to stay focused, coordinate smoothly, and execute promptly.`
     : 'Please be informed of the latest branch update. All concerned staff members are expected to take note and act promptly.';
@@ -86,15 +101,8 @@ function buildConceptualDraft(idea) {
   ].join('\n\n');
 }
 
-export async function generateAnnouncementFromIdea({ idea, branchName, managerName }) {
-  const cleanIdea = String(idea || '').trim();
-  if (!cleanIdea) {
-    throw new Error('Please write an idea for the announcement first.');
-  }
-
-  let workerError = '';
-
-  const prompt = [
+function buildPrompt({ idea, branchName, managerName }) {
+  return [
     'You are an executive banking communications writer for Awash Bank.',
     'Rewrite the user idea into a polished, conceptual, professional announcement.',
     'Rules:',
@@ -105,10 +113,20 @@ export async function generateAnnouncementFromIdea({ idea, branchName, managerNa
     '- Do NOT add markdown code fences, subject lines, or signatures.',
     branchName ? `Branch: ${branchName}` : '',
     managerName ? `Sender: ${managerName}` : '',
-    `Idea: ${cleanIdea}`,
+    `Idea: ${idea}`,
   ]
     .filter(Boolean)
     .join('\n');
+}
+
+export async function generateAnnouncementFromIdea({ idea, branchName, managerName }) {
+  const cleanIdea = String(idea || '').trim();
+  if (!cleanIdea) {
+    throw new Error('Please write an idea for the announcement first.');
+  }
+
+  const prompt = buildPrompt({ idea: cleanIdea, branchName, managerName });
+  let workerError = '';
 
   // 1. Cloudflare Worker secret-backed endpoint (/api/generate-announcement)
   try {
@@ -125,8 +143,9 @@ export async function generateAnnouncementFromIdea({ idea, branchName, managerNa
 
     if (workerRes.ok) {
       const data = await workerRes.json();
-      if (data?.text) {
-        return { text: String(data.text).trim(), source: 'gemini', model: data.model || '' };
+      const text = stripMarkdownFences(data?.text);
+      if (text) {
+        return { text, source: 'gemini', model: data.model || '' };
       }
       workerError = 'Worker returned empty AI response.';
     } else {
@@ -141,7 +160,8 @@ export async function generateAnnouncementFromIdea({ idea, branchName, managerNa
     workerError = 'Could not reach /api/generate-announcement on Worker.';
   }
 
-  // 2. Optional direct client key (if configured at build time)
+  // 2. Optional direct client key fallback (if configured at build time)
+  const clientErrors = [];
   if (GEMINI_API_KEY) {
     for (const model of CLIENT_MODELS) {
       try {
@@ -160,24 +180,35 @@ export async function generateAnnouncementFromIdea({ idea, branchName, managerNa
 
         if (res.ok) {
           const data = await res.json();
-          const text =
+          const rawText =
             data?.candidates?.[0]?.content?.parts
               ?.map((p) => p?.text || '')
-              .join('')
-              .trim() || '';
+              .join('') || '';
+          const text = stripMarkdownFences(rawText);
           if (text) {
             return { text, source: 'gemini', model };
           }
+          clientErrors.push(`${model}: empty response`);
+        } else {
+          const errText = await res.text().catch(() => '');
+          clientErrors.push(`${model} (${res.status}): ${errText.slice(0, 140)}`);
         }
-      } catch {
-        // Try next model
+      } catch (err) {
+        clientErrors.push(`${model}: ${String(err?.message || err)}`);
       }
     }
   }
 
+  const combinedReason = [
+    workerError,
+    clientErrors.length ? `Client: ${clientErrors.join(' | ')}` : '',
+  ]
+    .filter(Boolean)
+    .join(' — ');
+
   return {
     text: buildConceptualDraft(cleanIdea),
     source: 'fallback',
-    reason: workerError || 'Gemini API unavailable.',
+    reason: combinedReason || 'Gemini API unavailable.',
   };
 }
