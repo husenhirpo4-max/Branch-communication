@@ -6,8 +6,6 @@ export default {
       try {
         const body = await request.json();
         const idea = String(body?.idea || '').trim();
-        const branchName = String(body?.branchName || '').trim();
-        const managerName = String(body?.managerName || '').trim();
 
         if (!idea) {
           return new Response(JSON.stringify({ error: 'Idea is required' }), {
@@ -18,22 +16,25 @@ export default {
 
         const apiKey = env.GEMINI_API_KEY;
         if (!apiKey) {
-          return new Response(JSON.stringify({ error: 'GEMINI_API_KEY not configured' }), {
+          return new Response(JSON.stringify({ error: 'GEMINI_API_KEY not configured in Worker secrets' }), {
             status: 500,
             headers: { 'Content-Type': 'application/json' },
           });
         }
 
         const prompt = [
-          'You are a senior banking communications specialist at Awash Bank.',
-          'Turn the following raw idea into a clear, concise, authoritative, and polished branch announcement.',
-          'Keep it ready to post in a mobile branch feed. Do not include markdown code fences.',
-          branchName ? `Branch: ${branchName}` : '',
-          managerName ? `Issued by: ${managerName}` : '',
+          'Rewrite the following branch announcement idea into a clean, polite, professional message.',
+          'Follow this exact structure and tone:',
+          'Dear All,',
+          '',
+          '<clear announcement sentence(s)>',
+          '',
+          'Your presence and punctuality are highly appreciated.',
+          '',
+          'Thank you.',
+          'Do not add markdown code fences, subject lines, or extra headers.',
           `Idea: ${idea}`,
-        ]
-          .filter(Boolean)
-          .join('\n');
+        ].join('\n');
 
         const geminiRes = await fetch(
           `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
