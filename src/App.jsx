@@ -22,7 +22,7 @@ import {
 import { supabase } from './lib/supabase';
 import { generateAnnouncementFromIdea } from './lib/ai';
 
-const STORAGE_KEY = 'branchfeed_v20_state';
+const STORAGE_KEY = 'branchfeed_v21_state';
 const DEFAULT_CATEGORIES = ['RTGS', 'Announcements', 'Commitments', 'Others'];
 const DISCUSSION_CATEGORIES = new Set(['Announcements', 'Commitments', 'Others']);
 const REACTION_EMOJIS = ['👍', '✅', '👏', '❤️'];
@@ -987,7 +987,7 @@ export default function App() {
       notify(
         result.source === 'gemini'
           ? 'Gemini AI generated the announcement.'
-          : 'Drafted announcement (add VITE_GEMINI_API_KEY for live Gemini AI).'
+          : `Local draft used: ${result.reason || 'check Worker deploy & GEMINI_API_KEY'}`
       );
     } finally {
       setAiGenerating(false);
