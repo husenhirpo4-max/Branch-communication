@@ -3,7 +3,10 @@ const GEMINI_API_KEY =
   import.meta.env.NEXT_PUBLIC_GEMINI_API_KEY ||
   '';
 
-const CLIENT_MODELS = [
+const POLLINATIONS_API_KEY =
+  import.meta.env.VITE_POLLINATIONS_API_KEY || '';
+
+const CLIENT_GEMINI_MODELS = [
   'gemini-2.5-flash',
   'gemini-2.5-flash-lite',
   'gemini-2.0-flash',
@@ -30,7 +33,7 @@ function stripMarkdownFences(text) {
     .trim();
 }
 
-function buildConceptualDraft(idea) {
+export function buildConceptualDraft(idea) {
   const raw = String(idea || '').trim();
   const lower = raw.toLowerCase();
   const greeting = detectGreeting(raw);
@@ -119,7 +122,22 @@ function buildPrompt({ idea, branchName, managerName }) {
     .join('\n');
 }
 
-export async function generateAnnouncementFromIdea({ idea, branchName, managerName }) {
+export async function fetchAiStatus() {
+  try {
+    const res = await fetch('/api/ai-status', { cache: 'no-store' });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+export async function generateAnnouncementFromIdea({
+  idea,
+  branchName,
+  managerName,
+  preferredProvider = 'auto',
+}) {
   const cleanIdea = String(idea || '').trim();
   if (!cleanIdea) {
     throw new Error('Please write an idea for the announcement first.');
@@ -128,7 +146,7 @@ export async function generateAnnouncementFromIdea({ idea, branchName, managerNa
   const prompt = buildPrompt({ idea: cleanIdea, branchName, managerName });
   let workerError = '';
 
-  // 1. Cloudflare Worker secret-backed endpoint (/api/generate-announcement)
+  // 1. Primary server-side Worker router (Gemini -> Pollinations)
   try {
     const workerRes = await fetch('/api/generate-announcement', {
       method: 'POST',
@@ -138,6 +156,7 @@ export async function generateAnnouncementFromIdea({ idea, branchName, managerNa
         prompt,
         branchName: branchName || '',
         managerName: managerName || '',
+        preferredProvider,
       }),
     });
 
@@ -145,7 +164,11 @@ export async function generateAnnouncementFromIdea({ idea, branchName, managerNa
       const data = await workerRes.json();
       const text = stripMarkdownFences(data?.text);
       if (text) {
-        return { text, source: 'gemini', model: data.model || '' };
+        return {
+          text,
+          source: data.source || 'worker',
+          model: data.model || '',
+        };
       }
       workerError = 'Worker returned empty AI response.';
     } else {
@@ -160,10 +183,9 @@ export async function generateAnnouncementFromIdea({ idea, branchName, managerNa
     workerError = 'Could not reach /api/generate-announcement on Worker.';
   }
 
-  // 2. Optional direct client key fallback (if configured at build time)
-  const clientErrors = [];
+  // 2. Optional client-side Gemini fallback
   if (GEMINI_API_KEY) {
-    for (const model of CLIENT_MODELS) {
+    for (const model of CLIENT_GEMINI_MODELS) {
       try {
         const res = await fetch(
           `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
@@ -177,38 +199,49 @@ export async function generateAnnouncementFromIdea({ idea, branchName, managerNa
             }),
           }
         );
-
         if (res.ok) {
           const data = await res.json();
-          const rawText =
-            data?.candidates?.[0]?.content?.parts
-              ?.map((p) => p?.text || '')
-              .join('') || '';
-          const text = stripMarkdownFences(rawText);
-          if (text) {
-            return { text, source: 'gemini', model };
-          }
-          clientErrors.push(`${model}: empty response`);
-        } else {
-          const errText = await res.text().catch(() => '');
-          clientErrors.push(`${model} (${res.status}): ${errText.slice(0, 140)}`);
+          const text = stripMarkdownFences(
+            data?.candidates?.[0]?.content?.parts?.map((p) => p?.text || '').join('')
+          );
+          if (text) return { text, source: 'gemini-client', model };
         }
-      } catch (err) {
-        clientErrors.push(`${model}: ${String(err?.message || err)}`);
+      } catch {
+        // continue
       }
     }
   }
 
-  const combinedReason = [
-    workerError,
-    clientErrors.length ? `Client: ${clientErrors.join(' | ')}` : '',
-  ]
-    .filter(Boolean)
-    .join(' — ');
+  // 3. Optional client-side Pollinations fallback
+  if (POLLINATIONS_API_KEY) {
+    try {
+      const res = await fetch('https://gen.pollinations.ai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${POLLINATIONS_API_KEY}`,
+        },
+        body: JSON.stringify({
+          model: 'openai',
+          messages: [
+            { role: 'system', content: 'Write clean executive banking announcements.' },
+            { role: 'user', content: prompt },
+          ],
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const text = stripMarkdownFences(data?.choices?.[0]?.message?.content || '');
+        if (text) return { text, source: 'pollinations-client', model: 'openai' };
+      }
+    } catch {
+      // continue
+    }
+  }
 
   return {
     text: buildConceptualDraft(cleanIdea),
     source: 'fallback',
-    reason: combinedReason || 'Gemini API unavailable.',
+    reason: workerError || 'Gemini and Pollinations unavailable.',
   };
 }
