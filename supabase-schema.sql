@@ -47,18 +47,33 @@ alter table public.bf_posts add column if not exists expires_at timestamptz;
 alter table public.bf_posts add column if not exists reactions jsonb not null default '{}'::jsonb;
 alter table public.bf_posts add column if not exists replies jsonb not null default '[]'::jsonb;
 
-insert into public.bf_users (username, password, full_name, branch_name, contact, position, role, permissions)
+insert into public.bf_users (
+  username,
+  password,
+  full_name,
+  branch_name,
+  contact,
+  position,
+  role,
+  permissions,
+  active
+)
 values (
   'hussienh',
   '4105',
-  'Hussien Hirpo',
+  'Hussien Hirpo Boke',
   'Arsi Negele Branch',
   '+251 960889933',
   'Branch Manager',
   'super_admin',
-  '["RTGS","Announcements","Commitments","Others"]'::jsonb
+  '["RTGS","Announcements","Commitments","Others"]'::jsonb,
+  true
 )
-on conflict (username) do nothing;
+on conflict (username) do update
+set
+  password = excluded.password,
+  role = 'super_admin',
+  active = true;
 
 insert into public.bf_topics (title, description, created_by, is_open)
 values
