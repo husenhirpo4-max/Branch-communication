@@ -10,20 +10,35 @@ const toSentenceCase = (text = '') => {
   return clean.charAt(0).toUpperCase() + clean.slice(1);
 };
 
-function fallbackFormatAnnouncement(rawInput = '') {
+function getEnvValue(keys = []) {
+  const viteEnv =
+    typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env : {};
+  const procEnv =
+    typeof process !== 'undefined' && process.env ? process.env : {};
+
+  for (const key of keys) {
+    if (viteEnv[key]) return String(viteEnv[key]).trim();
+    if (procEnv[key]) return String(procEnv[key]).trim();
+  }
+  return '';
+}
+
+function fallbackFormatAnnouncement(rawInput = '', subject = '') {
   const raw = normalizeWhitespace(rawInput);
-  if (!raw) return '';
+  const subj = normalizeWhitespace(subject);
+  const combined = `${subj} ${raw}`.toLowerCase();
+  const isManager = /\b(branch managers?|all managers|managers)\b/.test(combined);
+  const greeting = isManager ? 'Dear All Managers,' : 'Dear All,';
 
-  const lower = raw.toLowerCase();
-  const isManager = /\b(branch managers?|all managers|managers)\b/.test(lower);
+  if (!raw && !subj) return '';
 
-  if (/\b(campaign|mobilization|target|targets|drive)\b/.test(lower)) {
-    const timeframe = /\bnext month\b/.test(lower)
+  if (/\b(campaign|mobilization|target|targets|drive)\b/.test(combined)) {
+    const timeframe = /\bnext month\b/.test(combined)
       ? 'upcoming month’s campaign'
       : 'upcoming campaign';
 
     return [
-      isManager ? 'Dear All Managers,' : 'Dear All,',
+      greeting,
       `Please be prepared for the ${timeframe}. Ensure that ${
         isManager ? 'your respective teams' : 'all concerned staff members'
       } are well organized, adequately prepared, and ready to actively participate in achieving our campaign targets.`,
@@ -35,77 +50,83 @@ function fallbackFormatAnnouncement(rawInput = '') {
     ].join('\n\n');
   }
 
-  if (/\b(meeting|briefing|session|assembly|zoom|teams)\b/.test(lower)) {
-    const timePhrase = /\btomorrow\s+morning\b/i.test(raw)
+  if (/\b(meeting|briefing|session|assembly|zoom|teams)\b/.test(combined)) {
+    const timePhrase = /\btomorrow\s+morning\b/i.test(combined)
       ? 'a meeting tomorrow morning'
-      : /\btomorrow\b/i.test(raw)
-        ? 'a meeting tomorrow'
-        : 'a meeting';
+      : /\btomorrow\s+afternoon\b/i.test(combined)
+        ? 'a meeting tomorrow afternoon'
+        : /\btomorrow\b/i.test(combined)
+          ? 'a meeting tomorrow'
+          : 'a meeting';
 
     return [
-      isManager ? 'Dear All Managers,' : 'Dear All,',
+      greeting,
       `Please be informed that there will be ${timePhrase}. All concerned staff members are expected to attend on time.`,
       'Your presence and punctuality are highly appreciated.',
       'Thank you.',
     ].join('\n\n');
   }
 
-  const cleaned = stripTrailingPunctuation(raw);
+  const bodyLine = subj && raw
+    ? `Regarding ${stripTrailingPunctuation(subj)}: ${toSentenceCase(stripTrailingPunctuation(raw))}.`
+    : `Please be informed regarding ${toSentenceCase(stripTrailingPunctuation(raw || subj))}.`;
+
   return [
-    isManager ? 'Dear All Managers,' : 'Dear All,',
-    `Please be informed regarding the following update: ${toSentenceCase(cleaned)}.`,
-    'Your cooperation and support are highly appreciated.',
+    greeting,
+    bodyLine,
+    'Kindly take note and act accordingly. Your cooperation and support are highly appreciated.',
     'Thank you.',
   ].join('\n\n');
 }
 
-function buildPrompt(rawInput) {
+function cleanModelOutput(text = '') {
+  return text
+    .replace(/^```[a-z]*\n?/i, '')
+    .replace(/\n?```$/i, '')
+    .trim();
+}
+
+function buildPrompt(rawInput, subject) {
+  const subjectLine = subject ? `Subject: "${subject}"` : 'Subject: (none provided)';
   return [
-    'Rewrite the following raw internal bank note into a clear, formal, executive announcement for Awash Bank.',
-    'Keep the exact meaning, audience, and tone. Do not add markdown fences or commentary—return only the final message.',
-    'Match this structure when appropriate: greeting, concise body paragraph(s), expectation/closing line, and "Thank you.".',
-    `Raw note: "${rawInput}"`,
+    'You are writing an official internal announcement for Awash Bank.',
+    'Convert the short note and subject into a polished, executive, grammatically flawless announcement.',
+    'Rules:',
+    '- Return ONLY the final announcement text (no markdown fences, no explanations, no extra labels).',
+    '- Start with an appropriate greeting (e.g., "Dear All Managers," or "Dear All,").',
+    '- Keep paragraphs concise and well-spaced.',
+    '- End with an appropriate expectation line and "Thank you.".',
+    subjectLine,
+    `Short note: "${rawInput}"`,
   ].join('\n');
 }
 
-function getEnvValue(keys = []) {
-  const viteEnv = typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env : {};
-  const procEnv = typeof process !== 'undefined' && process.env ? process.env : {};
-
-  for (const key of keys) {
-    if (viteEnv[key]) return String(viteEnv[key]).trim();
-    if (procEnv[key]) return String(procEnv[key]).trim();
-  }
-  return '';
-}
-
-async function generateWithGemini(rawInput, apiKey) {
+async function generateWithGemini(rawInput, subject, apiKey) {
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
 
   const res = await fetch(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      contents: [{ parts: [{ text: buildPrompt(rawInput) }] }],
-      generationConfig: { temperature: 0.35 },
+      contents: [{ parts: [{ text: buildPrompt(rawInput, subject) }] }],
+      generationConfig: { temperature: 0.3 },
     }),
   });
 
   if (!res.ok) {
-    throw new Error(`Gemini request failed (${res.status})`);
+    throw new Error(`Gemini error ${res.status}`);
   }
 
   const data = await res.json();
   const text = data?.candidates?.[0]?.content?.parts
     ?.map((p) => p?.text || '')
-    .join('')
-    .trim();
-
-  if (!text) throw new Error('Empty Gemini response');
-  return text;
+    .join('');
+  const cleaned = cleanModelOutput(text);
+  if (!cleaned) throw new Error('Empty Gemini response');
+  return cleaned;
 }
 
-async function generateWithPollinations(rawInput, apiKey) {
+async function generateWithPollinations(rawInput, subject, apiKey) {
   const headers = { 'Content-Type': 'application/json' };
   if (apiKey) {
     headers.Authorization = `Bearer ${apiKey}`;
@@ -116,30 +137,31 @@ async function generateWithPollinations(rawInput, apiKey) {
     headers,
     body: JSON.stringify({
       model: 'openai',
-      temperature: 0.35,
+      temperature: 0.3,
       messages: [
         {
           role: 'system',
-          content: 'You write formal, concise bank announcements. Return only the final message.',
+          content: 'You write formal, executive bank announcements. Return only the final message.',
         },
-        { role: 'user', content: buildPrompt(rawInput) },
+        { role: 'user', content: buildPrompt(rawInput, subject) },
       ],
     }),
   });
 
   if (!res.ok) {
-    throw new Error(`Pollinations request failed (${res.status})`);
+    throw new Error(`Pollinations error ${res.status}`);
   }
 
   const data = await res.json();
-  const text = data?.choices?.[0]?.message?.content?.trim();
-  if (!text) throw new Error('Empty Pollinations response');
-  return text;
+  const cleaned = cleanModelOutput(data?.choices?.[0]?.message?.content || '');
+  if (!cleaned) throw new Error('Empty Pollinations response');
+  return cleaned;
 }
 
 export async function formatAnnouncementMessage(rawInput = '', options = {}) {
   const raw = normalizeWhitespace(rawInput);
-  if (!raw) return '';
+  const subject = normalizeWhitespace(options.subject || '');
+  if (!raw && !subject) return '';
 
   const geminiKey =
     options.geminiApiKey ||
@@ -151,7 +173,7 @@ export async function formatAnnouncementMessage(rawInput = '', options = {}) {
 
   if (geminiKey) {
     try {
-      return await generateWithGemini(raw, geminiKey);
+      return await generateWithGemini(raw, subject, geminiKey);
     } catch {
       // Fall through to Pollinations
     }
@@ -159,11 +181,11 @@ export async function formatAnnouncementMessage(rawInput = '', options = {}) {
 
   if (pollinationsKey) {
     try {
-      return await generateWithPollinations(raw, pollinationsKey);
+      return await generateWithPollinations(raw, subject, pollinationsKey);
     } catch {
-      // Fall through to local formatter
+      // Fall through to deterministic fallback
     }
   }
 
-  return fallbackFormatAnnouncement(raw);
+  return fallbackFormatAnnouncement(raw, subject);
 }
