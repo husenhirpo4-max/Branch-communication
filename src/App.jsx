@@ -21,8 +21,20 @@ import {
 } from 'lucide-react';
 import { supabase } from './lib/supabase';
 
-const STORAGE_KEY = 'branchfeed_v10_state';
+const STORAGE_KEY = 'branchfeed_v12_state';
 const DEFAULT_CATEGORIES = ['RTGS', 'Announcements', 'Commitments', 'Others'];
+const DISCUSSION_CATEGORIES = new Set(['Announcements', 'Commitments', 'Others']);
+const REACTION_EMOJIS = ['👍', '✅', '👏', '❤️'];
+const EXPIRY_OPTIONS = [
+  { label: 'No Expiry', minutes: 0 },
+  { label: '15 Minutes', minutes: 15 },
+  { label: '30 Minutes', minutes: 30 },
+  { label: '1 Hour', minutes: 60 },
+  { label: '2 Hours', minutes: 120 },
+  { label: '4 Hours', minutes: 240 },
+  { label: '8 Hours', minutes: 480 },
+  { label: '24 Hours', minutes: 1440 },
+];
 
 function formatAmountInput(raw) {
   const cleaned = String(raw || '').replace(/[^0-9.]/g, '');
@@ -35,6 +47,21 @@ function formatAmountInput(raw) {
     return `${formattedInt}.${decPart}`;
   }
   return formattedInt;
+}
+
+
+function isPostExpired(post) {
+  if (!post?.expiresAt) return false;
+  const expMs = new Date(post.expiresAt).getTime();
+  if (Number.isNaN(expMs)) return false;
+  return Date.now() >= expMs;
+}
+
+function formatExpiryLabel(expiresAt) {
+  if (!expiresAt) return '';
+  const d = new Date(expiresAt);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
 function finalizeAmount(raw) {
@@ -87,7 +114,7 @@ const BANK_CANDIDATES = {
   'Ahadu Bank S.C.': ['/banks/ahadu-bank.png', '/Banks/ahadu-bank.png'],
   'Amhara Bank S.C.': ['/banks/amhara-bank.png', '/Banks/amhara-bank.png'],
   'Anbesa Bank': ['/banks/anbesa-bank.png', '/Banks/anbesa-bank.png'],
-  'Awash Bank S.C.': ['/banks/awash-bank.png', '/Banks/awash-bank.png'],
+  'Awash Bank S.C.': ['/banks/awash-bank.svg', '/banks/awash-bank.png', '/Banks/awash-bank.png'],
   'Bank of Abyssinia': ['/banks/bank-of-abyssinia.png', '/Banks/bank-of-abyssinia.png'],
   'Berhan Bank S.C.': ['/banks/berhan-bank.png', '/Banks/berhan-bank.png'],
   'Bunna Bank S.C.': ['/banks/bunna-bank.png', '/Banks/bunna-bank.png'],
@@ -156,6 +183,32 @@ function BankLogo({ bankName, size = 'md' }) {
         className="w-full h-full object-contain scale-110"
         onError={() => setIdx((prev) => prev + 1)}
       />
+    </div>
+  );
+}
+
+
+function AwashBrandBadge({ className = 'w-9 h-9' }) {
+  return (
+    <div
+      className={`${className} rounded-full bg-white p-0.5 flex items-center justify-center shadow-sm border border-white/40 shrink-0 overflow-hidden`}
+      title="Awash Bank — Nurturing Like The River"
+    >
+      <svg viewBox="0 0 120 120" className="w-full h-full" aria-hidden="true">
+        <defs>
+          <clipPath id="awashHeaderClip">
+            <circle cx="60" cy="60" r="56" />
+          </clipPath>
+        </defs>
+        <g clipPath="url(#awashHeaderClip)">
+          <circle cx="60" cy="60" r="56" fill="#FFFFFF" />
+          <path d="M0 12 C38 8, 68 22, 120 34 L120 0 L0 0 Z" fill="#F37E22" />
+          <path d="M0 29 C40 26, 74 41, 120 54 L120 41 C72 26, 40 16, 0 19 Z" fill="#F37E22" />
+          <path d="M0 53 C42 50, 78 65, 120 77 L120 61 C76 48, 42 36, 0 39 Z" fill="#F37E22" />
+          <path d="M0 94 C42 74, 80 70, 120 82 L120 120 L0 120 Z" fill="#1C245C" />
+          <path d="M0 113 C44 93, 82 91, 120 103 L120 91 C80 79, 42 84, 0 103 Z" fill="#FFFFFF" />
+        </g>
+      </svg>
     </div>
   );
 }
@@ -356,6 +409,9 @@ export default function App() {
         position: 'Branch Manager',
       },
       pinned: Boolean(row.pinned),
+      expiresAt: row.expires_at || null,
+      reactions: row.reactions && typeof row.reactions === 'object' ? row.reactions : {},
+      replies: Array.isArray(row.replies) ? row.replies : [],
       createdAt: row.created_at || '',
     };
   }
@@ -411,6 +467,9 @@ export default function App() {
   const [selectedBank, setSelectedBank] = useState('Dashen Bank S.C.');
   const [rtgsAmount, setRtgsAmount] = useState('');
   const [composeText, setComposeText] = useState('');
+  const [expiryMinutes, setExpiryMinutes] = useState(60);
+  const [replyDrafts, setReplyDrafts] = useState({});
+  const [showExpiredOnly, setShowExpiredOnly] = useState(false);
 
   // Super Admin: Add topic
   const [topicTitle, setTopicTitle] = useState('');
@@ -564,6 +623,12 @@ export default function App() {
         position: currentUser.position,
       },
       pinned: false,
+      expiresAt:
+        whatCategory === 'RTGS' && Number(expiryMinutes) > 0
+          ? new Date(Date.now() + Number(expiryMinutes) * 60 * 1000).toISOString()
+          : null,
+      reactions: {},
+      replies: [],
       createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
 
@@ -579,6 +644,9 @@ export default function App() {
         author_username: post.authorUsername,
         author_snapshot: post.authorSnapshot,
         pinned: post.pinned,
+        expires_at: post.expiresAt,
+        reactions: post.reactions,
+        replies: post.replies,
         created_at: post.createdAt,
       }).then(({ error }) => { if (error) notify('Saved locally (check Supabase table).'); });
     }
@@ -774,6 +842,66 @@ export default function App() {
     notify('Post deleted.');
   }
 
+
+  function handleToggleReaction(postId, emoji) {
+    if (!currentUser) return;
+    const actor = currentUser.username;
+    let nextReactions = null;
+
+    setState((prev) => ({
+      ...prev,
+      posts: prev.posts.map((p) => {
+        if (p.id !== postId) return p;
+        const current = p.reactions && typeof p.reactions === 'object' ? { ...p.reactions } : {};
+        const users = Array.isArray(current[emoji]) ? [...current[emoji]] : [];
+        if (users.includes(actor)) {
+          current[emoji] = users.filter((u) => u !== actor);
+          if (current[emoji].length === 0) delete current[emoji];
+        } else {
+          current[emoji] = [...users, actor];
+        }
+        nextReactions = current;
+        return { ...p, reactions: current };
+      }),
+    }));
+
+    if (supabase && nextReactions) {
+      supabase.from('bf_posts').update({ reactions: nextReactions }).eq('id', postId).then(() => {});
+    }
+  }
+
+  function handleAddReply(postId, e) {
+    e.preventDefault();
+    if (!currentUser) return;
+    const text = (replyDrafts[postId] || '').trim();
+    if (!text) return;
+
+    const reply = {
+      id: `r-${Date.now()}`,
+      authorUsername: currentUser.username,
+      authorName: currentUser.fullName,
+      branchName: currentUser.branchName,
+      text,
+      createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    };
+
+    let nextReplies = null;
+    setState((prev) => ({
+      ...prev,
+      posts: prev.posts.map((p) => {
+        if (p.id !== postId) return p;
+        const updated = [...(Array.isArray(p.replies) ? p.replies : []), reply];
+        nextReplies = updated;
+        return { ...p, replies: updated };
+      }),
+    }));
+
+    setReplyDrafts((prev) => ({ ...prev, [postId]: '' }));
+    if (supabase && nextReplies) {
+      supabase.from('bf_posts').update({ replies: nextReplies }).eq('id', postId).then(() => {});
+    }
+  }
+
   function handleSaveProfile(e) {
     e.preventDefault();
     if (!currentUser) return;
@@ -803,27 +931,42 @@ export default function App() {
     notify('Your profile was updated.');
   }
 
+  const visiblePoolPosts = useMemo(() => {
+    return state.posts.filter((p) => {
+      if (p.category !== 'RTGS') return true;
+      const expired = isPostExpired(p);
+      if (!expired) return true;
+      return isSuperAdmin;
+    });
+  }, [state.posts, isSuperAdmin]);
+
+  const expiredRtgsCount = useMemo(
+    () => state.posts.filter((p) => p.category === 'RTGS' && isPostExpired(p)).length,
+    [state.posts]
+  );
+
   const incomingPosts = useMemo(() => {
-    const filtered = state.posts.filter(
-      (p) => p.category === 'RTGS' && p.rtgsType === 'Incoming Rtgs'
+    const filtered = visiblePoolPosts.filter(
+      (p) => p.category === 'RTGS' && p.rtgsType === 'Incoming Rtgs' && (!showExpiredOnly || isPostExpired(p))
     );
     return [...filtered].sort((a, b) => Number(b.pinned) - Number(a.pinned));
-  }, [state.posts]);
+  }, [visiblePoolPosts, showExpiredOnly]);
 
   const outgoingPosts = useMemo(() => {
-    const filtered = state.posts.filter(
-      (p) => p.category === 'RTGS' && p.rtgsType === 'Outgoing Rtgs'
+    const filtered = visiblePoolPosts.filter(
+      (p) => p.category === 'RTGS' && p.rtgsType === 'Outgoing Rtgs' && (!showExpiredOnly || isPostExpired(p))
     );
     return [...filtered].sort((a, b) => Number(b.pinned) - Number(a.pinned));
-  }, [state.posts]);
+  }, [visiblePoolPosts, showExpiredOnly]);
 
   const visiblePosts = useMemo(() => {
-    const filtered =
-      selectedCategory === 'all'
-        ? state.posts
-        : state.posts.filter((p) => p.category === selectedCategory);
+    const filtered = visiblePoolPosts.filter((p) => {
+      if (showExpiredOnly && !isPostExpired(p)) return false;
+      if (selectedCategory === 'all') return true;
+      return p.category === selectedCategory;
+    });
     return [...filtered].sort((a, b) => Number(b.pinned) - Number(a.pinned));
-  }, [state.posts, selectedCategory]);
+  }, [visiblePoolPosts, selectedCategory, showExpiredOnly]);
 
   const isRtgsActive = whatCategory === 'RTGS';
   const showBankFields = isRtgsActive && (rtgsType === 'Incoming Rtgs' || rtgsType === 'Outgoing Rtgs');
@@ -895,6 +1038,75 @@ export default function App() {
                 <span className="font-semibold">Manager:</span> {post.authorSnapshot.fullName}
               </p>
             </div>
+          </div>
+        )}
+
+        {isRtgsPost && post.expiresAt && (
+          <div className="text-[11px] text-slate-500 flex items-center justify-between pt-0.5">
+            <span>
+              {isPostExpired(post)
+                ? `Expired at ${formatExpiryLabel(post.expiresAt)} (visible to hussienh only)`
+                : `Expires at ${formatExpiryLabel(post.expiresAt)}`}
+            </span>
+          </div>
+        )}
+
+        {DISCUSSION_CATEGORIES.has(post.category) && (
+          <div className="pt-2.5 border-t border-slate-100 space-y-2.5">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {REACTION_EMOJIS.map((emoji) => {
+                const users = Array.isArray(post.reactions?.[emoji]) ? post.reactions[emoji] : [];
+                const reacted = users.includes(currentUser.username);
+                return (
+                  <button
+                    key={emoji}
+                    type="button"
+                    onClick={() => handleToggleReaction(post.id, emoji)}
+                    className={`px-2.5 py-1 rounded-full text-xs border transition ${
+                      reacted
+                        ? 'bg-brandNavy/10 border-brandNavy text-brandNavy font-semibold'
+                        : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    {emoji} {users.length > 0 ? users.length : ''}
+                  </button>
+                );
+              })}
+            </div>
+
+            {Array.isArray(post.replies) && post.replies.length > 0 && (
+              <div className="space-y-1.5 pl-2.5 border-l-2 border-brandOrange/40">
+                {post.replies.map((r) => (
+                  <div key={r.id} className="rounded-xl bg-slate-50 px-2.5 py-1.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-brandNavy">
+                        {r.authorName || r.authorUsername}
+                      </span>
+                      <span className="text-[10px] text-slate-400">{r.createdAt}</span>
+                    </div>
+                    <p className="text-slate-700 mt-0.5 whitespace-pre-wrap">{r.text}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <form onSubmit={(e) => handleAddReply(post.id, e)} className="flex items-center gap-2">
+              <input
+                type="text"
+                value={replyDrafts[post.id] || ''}
+                onChange={(e) =>
+                  setReplyDrafts((prev) => ({ ...prev, [post.id]: e.target.value }))
+                }
+                placeholder={`Reply to ${post.category.toLowerCase()}...`}
+                className="flex-1 rounded-xl border border-slate-200 px-3 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-brandNavy"
+              />
+              <button
+                type="submit"
+                className="px-3 py-1.5 rounded-xl bg-brandNavy text-white text-xs font-semibold shrink-0"
+              >
+                Reply
+              </button>
+            </form>
           </div>
         )}
 
@@ -981,17 +1193,17 @@ export default function App() {
     <div className="min-h-screen bg-slate-100 flex justify-center">
       <div className="w-full max-w-md min-h-screen bg-white shadow-xl flex flex-col relative">
         {/* Header */}
-        <header className="sticky top-0 z-20 bg-brandNavy text-white px-4 py-3.5 flex items-center justify-between shadow">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="font-bold text-lg tracking-tight">BranchFeed</span>
-              <span className="text-[11px] px-2 py-0.5 rounded-full bg-white/15 font-medium">
-                {isSuperAdmin ? 'Super Admin' : 'Member'}
+        <header className="sticky top-0 z-20 bg-gradient-to-r from-[#1C245C] via-[#232d73] to-[#F37E22] text-white px-4 py-3.5 flex items-center justify-between shadow">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <AwashBrandBadge className="w-9 h-9" />
+            <div className="min-w-0">
+              <span className="block font-bold text-base leading-tight tracking-tight truncate">
+                Branch Communications
               </span>
+              <p className="text-xs text-blue-50 truncate max-w-[235px]">
+                {currentUser.fullName}, {currentUser.branchName}
+              </p>
             </div>
-            <p className="text-xs text-blue-100 truncate max-w-[240px]">
-              {currentUser.username} · {currentUser.branchName}
-            </p>
           </div>
           <div className="flex items-center gap-1.5">
             <button
@@ -1025,6 +1237,18 @@ export default function App() {
         <main className="flex-1 overflow-y-auto p-4 pb-24 space-y-4">
           {tab === 'feed' && (
             <>
+              {isSuperAdmin && expiredRtgsCount > 0 && (
+                <div className="flex items-center justify-between rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900">
+                  <span>Expired RTGS archive ({expiredRtgsCount})</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowExpiredOnly((v) => !v)}
+                    className="font-bold underline"
+                  >
+                    {showExpiredOnly ? 'Show All' : 'View Expired'}
+                  </button>
+                </div>
+              )}
               <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
                 <button
                   type="button"
@@ -1204,6 +1428,26 @@ export default function App() {
                               placeholder="e.g., 1,000.00"
                               className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brandNavy"
                             />
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <label className="block text-xs font-semibold text-slate-700">
+                              Expire Time
+                            </label>
+                            <select
+                              value={expiryMinutes}
+                              onChange={(e) => setExpiryMinutes(Number(e.target.value))}
+                              className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brandNavy"
+                            >
+                              {EXPIRY_OPTIONS.map((opt) => (
+                                <option key={opt.minutes} value={opt.minutes}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                            <p className="text-[11px] text-slate-500">
+                              After expiry, this RTGS disappears for standard users and remains visible only to hussienh.
+                            </p>
                           </div>
 
                           <div className="rounded-xl bg-white border border-slate-200 p-3 flex items-start justify-between gap-3 text-xs text-slate-700">
