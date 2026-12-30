@@ -10,12 +10,21 @@ const POLLINATIONS_MODELS = [
   'gemini',
 ];
 
+const MAX_SUBJECT_LEN = 240;
+const MAX_NOTE_LEN = 1200;
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const RATE_LIMIT_MAX_REQUESTS = 20;
+
+// Best-effort per-isolate rate limiter
+const rateBuckets = new Map();
+
 function jsonResponse(data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
       'Content-Type': 'application/json',
       'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
     },
   });
 }
@@ -28,15 +37,87 @@ function stripMarkdownFences(text) {
     .trim();
 }
 
-function normalizeText(value) {
-  return String(value || '').replace(/\s+/g, ' ').trim();
+function normalizeText(value, maxLen = 500) {
+  return String(value || '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+}
+
+function getClientIp(request) {
+  return (
+    request.headers.get('CF-Connecting-IP') ||
+    request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim() ||
+    'unknown'
+  );
+}
+
+function checkRateLimit(key) {
+  const now = Date.now();
+  const entry = rateBuckets.get(key);
+
+  if (!entry || now - entry.windowStart >= RATE_LIMIT_WINDOW_MS) {
+    rateBuckets.set(key, { windowStart: now, count: 1 });
+    return { allowed: true, retryAfterSec: 0 };
+  }
+
+  if (entry.count >= RATE_LIMIT_MAX_REQUESTS) {
+    const retryAfterSec = Math.max(
+      1,
+      Math.ceil((RATE_LIMIT_WINDOW_MS - (now - entry.windowStart)) / 1000)
+    );
+    return { allowed: false, retryAfterSec };
+  }
+
+  entry.count += 1;
+  return { allowed: true, retryAfterSec: 0 };
+}
+
+function isRequestAuthorized(request, url, env) {
+  // 1. Optional shared app token (recommended if set via `wrangler secret put AI_ENDPOINT_TOKEN`)
+  const requiredToken = String(env.AI_ENDPOINT_TOKEN || '').trim();
+  if (requiredToken) {
+    const provided = String(request.headers.get('X-App-Token') || '').trim();
+    if (provided !== requiredToken) {
+      return { ok: false, status: 401, error: 'Unauthorized' };
+    }
+  }
+
+  // 2. Origin / Referer check for browser requests
+  const origin = request.headers.get('Origin');
+  const referer = request.headers.get('Referer');
+  const allowedOrigins = String(env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  if (origin) {
+    const matchesSelf = origin === url.origin;
+    const matchesAllowlist = allowedOrigins.includes(origin);
+    if (!matchesSelf && !matchesAllowlist) {
+      return { ok: false, status: 403, error: 'Forbidden origin' };
+    }
+  } else if (referer) {
+    try {
+      const refUrl = new URL(referer);
+      const matchesSelf = refUrl.origin === url.origin;
+      const matchesAllowlist = allowedOrigins.includes(refUrl.origin);
+      if (!matchesSelf && !matchesAllowlist) {
+        return { ok: false, status: 403, error: 'Forbidden referer' };
+      }
+    } catch {
+      return { ok: false, status: 403, error: 'Invalid referer' };
+    }
+  }
+
+  return { ok: true };
 }
 
 function buildPrompt(body) {
-  const subject = normalizeText(body?.subject || body?.idea || '');
-  const optionalNote = normalizeText(body?.note || '');
-  const branchName = normalizeText(body?.branchName || '');
-  const managerName = normalizeText(body?.managerName || '');
+  const subject = normalizeText(body?.subject || body?.idea || '', MAX_SUBJECT_LEN);
+  const optionalNote = normalizeText(body?.note || '', MAX_NOTE_LEN);
+  const branchName = normalizeText(body?.branchName || '', 120);
+  const managerName = normalizeText(body?.managerName || '', 120);
 
   return [
     'You are an executive banking communications writer for Awash Bank.',
@@ -108,7 +189,7 @@ async function callGemini(apiKey, prompt) {
         errors.push(`${model}: empty response`);
       } else {
         const errText = await res.text().catch(() => '');
-        errors.push(`${model} (${res.status}): ${errText.slice(0, 160)}`);
+        errors.push(`${model} (${res.status}): ${errText.slice(0, 120)}`);
       }
     } catch (err) {
       errors.push(`${model}: ${String(err?.message || err)}`);
@@ -150,7 +231,7 @@ async function callPollinations(apiKey, prompt) {
         errors.push(`${model}: empty response`);
       } else {
         const errText = await res.text().catch(() => '');
-        errors.push(`${model} (${res.status}): ${errText.slice(0, 160)}`);
+        errors.push(`${model} (${res.status}): ${errText.slice(0, 120)}`);
       }
     } catch (err) {
       errors.push(`${model}: ${String(err?.message || err)}`);
@@ -165,41 +246,51 @@ export default {
     const geminiKey = String(env.GEMINI_API_KEY || env.GOOGLE_API_KEY || '').trim();
     const pollinationsKey = String(env.POLLINATIONS_API_KEY || '').trim();
 
-    if (url.pathname === '/api/ai-status' && request.method === 'GET') {
-      return jsonResponse({
-        ok: true,
-        hasGeminiKey: Boolean(geminiKey),
-        geminiKeySource: env.GEMINI_API_KEY
-          ? 'GEMINI_API_KEY'
-          : env.GOOGLE_API_KEY
-          ? 'GOOGLE_API_KEY'
-          : 'none',
-        hasPollinationsKey: Boolean(pollinationsKey),
-        pollinationsKeySource: pollinationsKey ? 'POLLINATIONS_API_KEY' : 'none',
-        providers: ['gemini', 'pollinations', 'local'],
-        geminiModels: GEMINI_MODELS,
-        pollinationsModels: POLLINATIONS_MODELS,
-      });
-    }
+    if (url.pathname === '/api/generate-announcement') {
+      if (request.method !== 'POST') {
+        return jsonResponse({ error: 'Method not allowed' }, 405);
+      }
 
-    if (url.pathname === '/api/generate-announcement' && request.method === 'POST') {
+      const auth = isRequestAuthorized(request, url, env);
+      if (!auth.ok) {
+        return jsonResponse({ error: auth.error }, auth.status);
+      }
+
+      const ip = getClientIp(request);
+      const rate = checkRateLimit(`gen:${ip}`);
+      if (!rate.allowed) {
+        return new Response(JSON.stringify({ error: 'Rate limit exceeded' }), {
+          status: 429,
+          headers: {
+            'Content-Type': 'application/json',
+            'Retry-After': String(rate.retryAfterSec),
+            'Cache-Control': 'no-store',
+            'X-Content-Type-Options': 'nosniff',
+          },
+        });
+      }
+
       try {
-        const body = await request.json().catch(() => ({}));
-        const subject = normalizeText(body?.subject || '');
-        const note = normalizeText(body?.note || '');
-        const idea = normalizeText(body?.idea || subject || note);
+        const body = await request.json().catch(() => null);
+        if (!body || typeof body !== 'object') {
+          return jsonResponse({ error: 'Invalid JSON body' }, 400);
+        }
+
+        const subject = normalizeText(body.subject || '', MAX_SUBJECT_LEN);
+        const note = normalizeText(body.note || '', MAX_NOTE_LEN);
+        const idea = normalizeText(body.idea || subject || note, MAX_SUBJECT_LEN);
 
         if (!idea) {
           return jsonResponse({ error: 'Subject or idea is required' }, 400);
         }
 
         const prompt = buildPrompt({ ...body, subject: subject || idea, note });
-        const preferred = String(body?.preferredProvider || 'auto').toLowerCase();
+        const preferred = String(body.preferredProvider || 'auto').toLowerCase();
         const errors = [];
 
         const runGemini = async () => {
           if (!geminiKey) {
-            errors.push('gemini: missing GEMINI_API_KEY in env');
+            errors.push('gemini: missing key');
             return null;
           }
           const out = await callGemini(geminiKey, prompt);
@@ -210,7 +301,7 @@ export default {
 
         const runPollinations = async () => {
           if (!pollinationsKey) {
-            errors.push('pollinations: missing POLLINATIONS_API_KEY in env');
+            errors.push('pollinations: missing key');
             return null;
           }
           const out = await callPollinations(pollinationsKey, prompt);
@@ -227,27 +318,13 @@ export default {
         for (const fn of order) {
           const result = await fn();
           if (result) {
-            return jsonResponse(
-              {
-                text: result.text,
-                source: result.provider,
-                model: result.model,
-              },
-              200
-            );
+            return jsonResponse({ text: result.text }, 200);
           }
         }
 
-        return jsonResponse(
-          {
-            error: `AI providers failed: ${errors.join(' || ')}`,
-            hasGeminiKey: Boolean(geminiKey),
-            hasPollinationsKey: Boolean(pollinationsKey),
-          },
-          502
-        );
-      } catch (err) {
-        return jsonResponse({ error: String(err?.message || err) }, 500);
+        return jsonResponse({ error: 'AI generation unavailable' }, 502);
+      } catch {
+        return jsonResponse({ error: 'Internal generation error' }, 500);
       }
     }
 
