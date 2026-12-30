@@ -60,11 +60,7 @@ export default function RtgsComposer({
 
   const logoCandidates = useMemo(() => {
     const base = bankObj.logo.split('/').pop() || '';
-    const candidates = [
-      `/banks/${base}`,
-      `/public/banks/${base}`,
-      `banks/${base}`,
-    ];
+    const candidates = [`/banks/${base}`, `/public/banks/${base}`, `banks/${base}`];
     if (base === 'cbe.png') candidates.push('/banks/CBE.png');
     if (base === 'coop.png') candidates.push('/banks/COOP.png');
     return candidates;

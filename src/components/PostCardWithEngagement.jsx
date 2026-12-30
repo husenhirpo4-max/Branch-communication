@@ -46,11 +46,7 @@ export default function PostCardWithEngagement({
   const logoCandidates = bankObj
     ? (() => {
         const base = bankObj.logo.split('/').pop() || '';
-        const list = [
-          `/banks/${base}`,
-          `/public/banks/${base}`,
-          `banks/${base}`,
-        ];
+        const list = [`/banks/${base}`, `/public/banks/${base}`, `banks/${base}`];
         if (base === 'cbe.png') list.push('/banks/CBE.png');
         if (base === 'coop.png') list.push('/banks/COOP.png');
         return list;
