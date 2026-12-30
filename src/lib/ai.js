@@ -146,7 +146,6 @@ export async function generateAnnouncementFromIdea({
   const prompt = buildPrompt({ idea: cleanIdea, branchName, managerName });
   let workerError = '';
 
-  // 1. Primary server-side Worker router (Gemini -> Pollinations)
   try {
     const workerRes = await fetch('/api/generate-announcement', {
       method: 'POST',
@@ -183,7 +182,6 @@ export async function generateAnnouncementFromIdea({
     workerError = 'Could not reach /api/generate-announcement on Worker.';
   }
 
-  // 2. Optional client-side Gemini fallback
   if (GEMINI_API_KEY) {
     for (const model of CLIENT_GEMINI_MODELS) {
       try {
@@ -212,7 +210,6 @@ export async function generateAnnouncementFromIdea({
     }
   }
 
-  // 3. Optional client-side Pollinations fallback
   if (POLLINATIONS_API_KEY) {
     try {
       const res = await fetch('https://gen.pollinations.ai/v1/chat/completions', {
