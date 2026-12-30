@@ -3,27 +3,84 @@ const GEMINI_API_KEY =
   import.meta.env.NEXT_PUBLIC_GEMINI_API_KEY ||
   '';
 
-function buildExampleStyleDraft(idea) {
+const CLIENT_MODELS = [
+  'gemini-2.5-flash',
+  'gemini-2.0-flash',
+  'gemini-1.5-flash',
+];
+
+function detectGreeting(idea) {
+  const lower = String(idea || '').toLowerCase();
+  if (/\b(all\s+managers|managers|branch\s+managers|regional\s+managers)\b/.test(lower)) {
+    return 'Dear All Managers,';
+  }
+  if (/\b(team\s+leads?|supervisors?)\b/.test(lower)) {
+    return 'Dear Team Leads,';
+  }
+  if (/\b(staff|colleagues|team)\b/.test(lower)) {
+    return 'Dear All Staff,';
+  }
+  return 'Dear All,';
+}
+
+function buildConceptualDraft(idea) {
   const raw = String(idea || '').trim();
   const lower = raw.toLowerCase();
+  const greeting = detectGreeting(raw);
 
-  let bodySentence;
-  if (lower.includes('meeting') && lower.includes('tomorrow morning')) {
-    bodySentence =
-      'Please be informed that there will be a meeting tomorrow morning. All concerned staff members are expected to attend on time.';
-  } else {
-    const cleaned = raw
-      .replace(/^every\s*body\s+have\s+to\s+be\s+informed\s+(as|that)\s+/i, '')
-      .replace(/^please\s+inform\s+(everyone|all)?\s*/i, '')
-      .trim();
-    const sentence = cleaned.charAt(0).toLowerCase() + cleaned.slice(1);
-    const noDot = sentence.replace(/[.!?]+$/, '');
-    bodySentence = `Please be informed that ${noDot}. All concerned staff members are expected to take note and act accordingly.`;
+  if (lower.includes('campaign') && (lower.includes('manager') || lower.includes('ready') || lower.includes('prepared'))) {
+    const timePhrase = lower.includes('next month') || lower.includes('upcoming month')
+      ? "upcoming month's campaign"
+      : lower.includes('tomorrow')
+      ? "tomorrow's campaign"
+      : 'the upcoming campaign';
+    return [
+      greeting,
+      `Please be prepared for the ${timePhrase}. Ensure that your respective teams are well organized, adequately prepared, and ready to actively participate in achieving our campaign targets.`,
+      'Let us start strong, work together, and deliver outstanding results.',
+      'Your commitment and leadership are highly expected.',
+      'Thank you.',
+    ].join('\n\n');
   }
 
+  if (lower.includes('deposit') && (lower.includes('competition') || lower.includes('target') || lower.includes('mobilization'))) {
+    return [
+      greeting,
+      'Please be prepared for the upcoming deposit mobilization competition. Ensure that all teams are well organized, focused on customer outreach, and ready to achieve our branch targets.',
+      'Let us maintain strong discipline, collaborate across desks, and deliver outstanding results.',
+      'Your commitment and teamwork are highly appreciated.',
+      'Thank you.',
+    ].join('\n\n');
+  }
+
+  if (lower.includes('meeting') && lower.includes('tomorrow morning')) {
+    return [
+      greeting,
+      'Please be informed that there will be a meeting tomorrow morning. All concerned staff members are expected to attend on time.',
+      'Your presence and punctuality are highly appreciated.',
+      'Thank you.',
+    ].join('\n\n');
+  }
+
+  const cleaned = raw
+    .replace(/^dear\s+(all(\s+managers)?|managers|team|staff)[,:\s-]*/i, '')
+    .replace(/^every\s*body\s+(just\s+)?(have\s+to\s+be\s+informed\s+(as|that)\s+)?/i, '')
+    .replace(/^please\s+inform\s+(everyone|all(\s+managers)?|managers)?\s*/i, '')
+    .trim();
+
+  const normalized = cleaned
+    .replace(/\bnext month\b/gi, "the upcoming month's")
+    .replace(/\bready for\b/gi, 'prepared for')
+    .replace(/[.!?]+$/, '');
+
+  const lowerBody = normalized.charAt(0).toLowerCase() + normalized.slice(1);
+  const body = lowerBody
+    ? `Please be informed regarding ${lowerBody}. All concerned staff members are expected to stay focused, coordinate smoothly, and execute promptly.`
+    : 'Please be informed of the latest branch update. All concerned staff members are expected to take note and act promptly.';
+
   return [
-    'Dear All,',
-    bodySentence,
+    greeting,
+    body,
     'Your presence and punctuality are highly appreciated.',
     'Thank you.',
   ].join('\n\n');
@@ -37,6 +94,22 @@ export async function generateAnnouncementFromIdea({ idea, branchName, managerNa
 
   let workerError = '';
 
+  const prompt = [
+    'You are an executive banking communications writer for Awash Bank.',
+    'Rewrite the user idea into a polished, conceptual, professional announcement.',
+    'Rules:',
+    '- Match the salutation to the audience in the idea (e.g., "Dear All Managers," if managers are mentioned; otherwise "Dear All,").',
+    '- Write 2 to 3 concise, well-structured paragraphs with clear leadership/action expectations.',
+    '- End with a closing expectation line and "Thank you.".',
+    '- Do NOT copy raw grammar mistakes from the idea.',
+    '- Do NOT add markdown code fences, subject lines, or signatures.',
+    branchName ? `Branch: ${branchName}` : '',
+    managerName ? `Sender: ${managerName}` : '',
+    `Idea: ${cleanIdea}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
   // 1. Cloudflare Worker secret-backed endpoint (/api/generate-announcement)
   try {
     const workerRes = await fetch('/api/generate-announcement', {
@@ -44,6 +117,7 @@ export async function generateAnnouncementFromIdea({ idea, branchName, managerNa
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         idea: cleanIdea,
+        prompt,
         branchName: branchName || '',
         managerName: managerName || '',
       }),
@@ -52,7 +126,7 @@ export async function generateAnnouncementFromIdea({ idea, branchName, managerNa
     if (workerRes.ok) {
       const data = await workerRes.json();
       if (data?.text) {
-        return { text: String(data.text).trim(), source: 'gemini' };
+        return { text: String(data.text).trim(), source: 'gemini', model: data.model || '' };
       }
       workerError = 'Worker returned empty AI response.';
     } else {
@@ -69,52 +143,40 @@ export async function generateAnnouncementFromIdea({ idea, branchName, managerNa
 
   // 2. Optional direct client key (if configured at build time)
   if (GEMINI_API_KEY) {
-    try {
-      const prompt = [
-        'Rewrite the following branch announcement idea into a clean, polite, professional message.',
-        'Follow this exact structure and tone:',
-        'Dear All,',
-        '',
-        '<clear announcement sentence(s)>',
-        '',
-        'Your presence and punctuality are highly appreciated.',
-        '',
-        'Thank you.',
-        'Do not add markdown code fences or extra headers.',
-        `Idea: ${cleanIdea}`,
-      ].join('\n');
+    for (const model of CLIENT_MODELS) {
+      try {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
+            GEMINI_API_KEY
+          )}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: prompt }] }],
+            }),
+          }
+        );
 
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
-          GEMINI_API_KEY
-        )}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
-          }),
+        if (res.ok) {
+          const data = await res.json();
+          const text =
+            data?.candidates?.[0]?.content?.parts
+              ?.map((p) => p?.text || '')
+              .join('')
+              .trim() || '';
+          if (text) {
+            return { text, source: 'gemini', model };
+          }
         }
-      );
-
-      if (res.ok) {
-        const data = await res.json();
-        const text =
-          data?.candidates?.[0]?.content?.parts
-            ?.map((p) => p?.text || '')
-            .join('')
-            .trim() || '';
-        if (text) {
-          return { text, source: 'gemini' };
-        }
+      } catch {
+        // Try next model
       }
-    } catch {
-      // Fall through to structured local draft
     }
   }
 
   return {
-    text: buildExampleStyleDraft(cleanIdea),
+    text: buildConceptualDraft(cleanIdea),
     source: 'fallback',
     reason: workerError || 'Gemini API unavailable.',
   };
