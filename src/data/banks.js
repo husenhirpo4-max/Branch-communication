@@ -33,5 +33,13 @@ export const ETHIOPIAN_BANKS = [
 ];
 
 export function getBankByName(name) {
-  return ETHIOPIAN_BANKS.find((b) => b.name === name) || null;
+  return ETHIOPIAN_BANKS.find((b) => b.name === name) || ETHIOPIAN_BANKS[0];
+}
+
+export function getBankLogoCandidates(bankObj) {
+  const base = (bankObj?.logo || '/banks/abay-bank.png').split('/').pop() || 'abay-bank.png';
+  const list = [`/banks/${base}`, `/public/banks/${base}`, `banks/${base}`];
+  if (base === 'cbe.png') list.push('/banks/CBE.png');
+  if (base === 'coop.png') list.push('/banks/COOP.png');
+  return list;
 }
