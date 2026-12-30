@@ -20,8 +20,9 @@ import {
   Users,
 } from 'lucide-react';
 import { supabase } from './lib/supabase';
+import { generateAnnouncementFromIdea } from './lib/ai';
 
-const STORAGE_KEY = 'branchfeed_v18_state';
+const STORAGE_KEY = 'branchfeed_v19_state';
 const DEFAULT_CATEGORIES = ['RTGS', 'Announcements', 'Commitments', 'Others'];
 const DISCUSSION_CATEGORIES = new Set(['Announcements', 'Commitments', 'Others']);
 const REACTION_EMOJIS = ['👍', '✅', '👏', '❤️'];
@@ -198,13 +199,13 @@ function BankLogo({ bankName, size = 'md' }) {
 function AwashBrandBadge({ className = 'h-10 w-auto max-w-[140px]' }) {
   return (
     <div
-      className={`${className} bg-transparent flex items-center justify-center shrink-0 overflow-hidden select-none`}
+      className={`${className} flex items-center justify-center shrink-0 overflow-hidden select-none`}
       title="Awash Bank — Nurturing Like The River"
     >
       <img
         src="/banks/awash-bank.png"
         alt="Awash Bank"
-        className="h-full w-auto object-contain mix-blend-screen drop-shadow-sm"
+        className="h-full w-auto object-contain mix-blend-multiply contrast-125 brightness-110"
       />
     </div>
   );
@@ -475,6 +476,9 @@ export default function App() {
   const [customExpiryValue, setCustomExpiryValue] = useState('30');
   const [customExpiryUnit, setCustomExpiryUnit] = useState('minutes');
   const [replyDrafts, setReplyDrafts] = useState({});
+  const [aiIdea, setAiIdea] = useState('');
+  const [aiGenerating, setAiGenerating] = useState(false);
+  const [commitmentInputs, setCommitmentInputs] = useState({});
   const [showExpiredOnly, setShowExpiredOnly] = useState(false);
   const [dashFilter, setDashFilter] = useState('all');
   const [dashSearch, setDashSearch] = useState('');
@@ -970,6 +974,64 @@ export default function App() {
     }
   }
 
+  async function handleGenerateAnnouncement() {
+    if (!aiIdea.trim()) return notify('Enter an announcement idea first.');
+    setAiGenerating(true);
+    try {
+      const result = await generateAnnouncementFromIdea({
+        idea: aiIdea,
+        branchName: currentUser?.branchName,
+        managerName: currentUser?.fullName,
+      });
+      setComposeText(result.text);
+      notify(
+        result.source === 'gemini'
+          ? 'Gemini AI generated the announcement.'
+          : 'Drafted announcement (add VITE_GEMINI_API_KEY for live Gemini AI).'
+      );
+    } finally {
+      setAiGenerating(false);
+    }
+  }
+
+  function handleSaveCommitment(postId, e) {
+    e.preventDefault();
+    if (!currentUser) return;
+    const draft = commitmentInputs[postId] || { ifb: '', conventional: '' };
+    const ifbVal = finalizeAmount(draft.ifb || '0');
+    const convVal = finalizeAmount(draft.conventional || '0');
+    const entry = {
+      username: currentUser.username,
+      fullName: currentUser.fullName,
+      branchName: currentUser.branchName,
+      ifb: ifbVal,
+      conventional: convVal,
+      updatedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    };
+
+    let nextCommitments = null;
+    setState((prev) => ({
+      ...prev,
+      posts: prev.posts.map((p) => {
+        if (p.id !== postId) return p;
+        const existing = Array.isArray(p.commitments) ? p.commitments : [];
+        const filtered = existing.filter((c) => c.username !== currentUser.username);
+        const updated = [entry, ...filtered];
+        nextCommitments = updated;
+        return { ...p, commitments: updated };
+      }),
+    }));
+
+    if (supabase && nextCommitments) {
+      supabase
+        .from('bf_posts')
+        .update({ replies: undefined })
+        .eq('id', postId)
+        .then(() => {});
+    }
+    notify('Your IFB & Conventional commitment was saved.');
+  }
+
   function handleSaveProfile(e) {
     e.preventDefault();
     if (!currentUser) return;
@@ -1181,6 +1243,121 @@ export default function App() {
           </div>
         )}
 
+        {post.category === 'Commitments' && (
+          <div className="pt-3 border-t border-slate-100 space-y-2.5">
+            <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-2">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-brandNavy">
+                Submit Your Commitment
+              </p>
+              <form
+                onSubmit={(e) => handleSaveCommitment(post.id, e)}
+                className="grid grid-cols-1 sm:grid-cols-2 gap-2"
+              >
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    IFB Commitment
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={
+                      commitmentInputs[post.id]?.ifb ??
+                      (Array.isArray(post.commitments)
+                        ? post.commitments.find((c) => c.username === currentUser.username)?.ifb || ''
+                        : '')
+                    }
+                    onChange={(e) => {
+                      const val = formatAmountInput(e.target.value);
+                      setCommitmentInputs((prev) => ({
+                        ...prev,
+                        [post.id]: {
+                          ifb: val,
+                          conventional:
+                            prev[post.id]?.conventional ??
+                            (Array.isArray(post.commitments)
+                              ? post.commitments.find((c) => c.username === currentUser.username)?.conventional || ''
+                              : ''),
+                        },
+                      }));
+                    }}
+                    placeholder="0.00"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-brandNavy"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    Conventional Commitment
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={
+                      commitmentInputs[post.id]?.conventional ??
+                      (Array.isArray(post.commitments)
+                        ? post.commitments.find((c) => c.username === currentUser.username)?.conventional || ''
+                        : '')
+                    }
+                    onChange={(e) => {
+                      const val = formatAmountInput(e.target.value);
+                      setCommitmentInputs((prev) => ({
+                        ...prev,
+                        [post.id]: {
+                          ifb:
+                            prev[post.id]?.ifb ??
+                            (Array.isArray(post.commitments)
+                              ? post.commitments.find((c) => c.username === currentUser.username)?.ifb || ''
+                              : ''),
+                          conventional: val,
+                        },
+                      }));
+                    }}
+                    placeholder="0.00"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-brandNavy"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="sm:col-span-2 w-full py-2 rounded-xl bg-brandOrange text-white text-xs font-semibold shadow-xs"
+                >
+                  Save My Commitment
+                </button>
+              </form>
+
+              {(() => {
+                const list = Array.isArray(post.commitments) ? post.commitments : [];
+                const visibleList = isSuperAdmin
+                  ? list
+                  : list.filter((c) => c.username === currentUser.username);
+                if (visibleList.length === 0) return null;
+                return (
+                  <div className="space-y-1.5 pt-1">
+                    <p className="text-[11px] font-semibold text-slate-500">
+                      {isSuperAdmin ? `All Commitments (${visibleList.length})` : 'Your Saved Commitment'}
+                    </p>
+                    {visibleList.map((c) => (
+                      <div
+                        key={c.username}
+                        className="rounded-lg bg-white border border-slate-200 px-3 py-2 text-xs flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-semibold text-slate-900 truncate">
+                            {c.fullName} {isSuperAdmin ? `(@${c.username})` : ''}
+                          </p>
+                          <p className="text-[11px] text-slate-500">
+                            IFB: <strong className="text-emerald-700">{c.ifb}</strong> · Conventional:{' '}
+                            <strong className="text-brandNavy">{c.conventional}</strong>
+                          </p>
+                        </div>
+                        <span className="text-[10px] text-slate-400 shrink-0">{c.updatedAt}</span>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
+            </div>
+          </div>
+        )}
+
         {DISCUSSION_CATEGORIES.has(post.category) && (
           <div className="pt-3 border-t border-slate-100 space-y-2.5">
             <div className="flex items-center gap-1.5 flex-wrap">
@@ -1313,11 +1490,11 @@ export default function App() {
 
   if (!currentUser) {
     return (
-      <div className="min-h-[100dvh] w-full bg-slate-100 flex flex-col justify-center items-center px-4 py-6">
-        <div className="w-full max-w-md bg-white rounded-3xl shadow-xl border border-slate-200 overflow-hidden">
-          <div className="bg-gradient-to-r from-[#1C245C] via-[#232d73] to-[#F37E22] text-white px-5 py-6 space-y-3">
+      <div className="h-[100dvh] w-full overflow-hidden bg-white flex flex-col justify-between max-w-md mx-auto">
+        <div className="flex-1 flex flex-col">
+          <div className="bg-gradient-to-r from-[#1C245C] via-[#232d73] to-[#F37E22] text-white px-5 pt-8 pb-7 space-y-3">
             <div className="flex items-center gap-3">
-              <AwashBrandBadge className="h-10 w-auto max-w-[136px]" />
+              <AwashBrandBadge className="h-11 w-auto max-w-[136px]" />
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
                   <Lock className="w-4 h-4 text-orange-200 shrink-0" />
@@ -1325,12 +1502,11 @@ export default function App() {
                     Branch Communications
                   </h1>
                 </div>
-
               </div>
             </div>
           </div>
 
-          <form onSubmit={handleLogin} className="p-5 sm:p-6 space-y-4">
+          <form onSubmit={handleLogin} className="p-5 sm:p-6 space-y-4 flex-1 flex flex-col justify-center">
             {loginError && (
               <div className="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs text-rose-700 font-medium">
                 {loginError}
@@ -1363,7 +1539,7 @@ export default function App() {
 
             <button
               type="submit"
-              className="w-full py-3.5 rounded-xl bg-brandOrange text-white font-semibold text-sm shadow hover:opacity-95 active:scale-[0.99] transition"
+              className="w-full py-3.5 rounded-2xl bg-brandOrange text-white font-semibold text-sm shadow-md hover:opacity-95 active:scale-[0.99] transition"
             >
               Sign In
             </button>
@@ -1653,9 +1829,41 @@ export default function App() {
                     </div>
                   )}
 
+                  {whatCategory === 'Announcements' && isSuperAdmin && (
+                    <div className="rounded-2xl border border-brandNavy/20 bg-blue-50/50 p-3.5 space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <label className="block text-xs font-bold text-brandNavy">
+                          Gemini AI Announcement Idea
+                        </label>
+                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-brandNavy text-white">
+                          AI Draft
+                        </span>
+                      </div>
+                      <textarea
+                        rows={2}
+                        value={aiIdea}
+                        onChange={(e) => setAiIdea(e.target.value)}
+                        placeholder="Write your raw idea (e.g., remind staff to finish IFB deposit target before 3 PM)..."
+                        className="w-full rounded-xl border border-slate-300 bg-white p-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-brandNavy"
+                      />
+                      <button
+                        type="button"
+                        disabled={aiGenerating}
+                        onClick={handleGenerateAnnouncement}
+                        className="w-full py-2 rounded-xl bg-brandNavy text-white text-xs font-semibold hover:opacity-95 disabled:opacity-60 transition"
+                      >
+                        {aiGenerating ? 'Generating with Gemini AI...' : 'Generate Announcement with Gemini AI'}
+                      </button>
+                    </div>
+                  )}
+
                   <div className="space-y-1.5">
                     <label className="block text-xs font-semibold text-slate-700">
-                      {isRtgsActive ? 'Additional Note (Optional)' : 'Your Post'}
+                      {isRtgsActive
+                        ? 'Additional Note (Optional)'
+                        : whatCategory === 'Others'
+                        ? 'Custom Post'
+                        : 'Your Post'}
                     </label>
                     <textarea
                       rows={isRtgsActive ? 2 : 5}
@@ -1664,6 +1872,8 @@ export default function App() {
                       placeholder={
                         isRtgsActive
                           ? 'Optional reference or remark...'
+                          : whatCategory === 'Others'
+                          ? 'Write your custom post...'
                           : `Write your ${whatCategory.toLowerCase()} update...`
                       }
                       className="w-full rounded-xl border border-slate-300 p-3 text-sm focus:outline-none focus:ring-2 focus:ring-brandNavy"
