@@ -21,19 +21,6 @@ function cleanModelOutput(text = '') {
     .trim();
 }
 
-function getEnvValue(keys = []) {
-  const viteEnv =
-    typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env : {};
-  const procEnv =
-    typeof process !== 'undefined' && process.env ? process.env : {};
-
-  for (const key of keys) {
-    if (viteEnv[key]) return String(viteEnv[key]).trim();
-    if (procEnv[key]) return String(procEnv[key]).trim();
-  }
-  return '';
-}
-
 function extractAudience(primary = '') {
   const lower = primary.toLowerCase();
 
@@ -164,158 +151,47 @@ async function fetchWithTimeout(url, init = {}, timeoutMs = DEFAULT_TIMEOUT_MS) 
   }
 }
 
-async function callWorkerEndpoint(endpoint, payload, timeoutMs) {
-  const res = await fetchWithTimeout(
-    endpoint,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    },
-    timeoutMs
-  );
-
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok || !data?.text) {
-    throw new Error(data?.error || `Worker route error ${res.status}`);
-  }
-
-  return {
-    text: cleanModelOutput(data.text),
-    source: data.source || 'worker',
-    model: data.model || null,
-    errors: Array.isArray(data.errors) ? data.errors : [],
-  };
-}
-
-function buildDirectPrompt(subject, note) {
-  return [
-    'You are an executive communications writer for Awash Bank.',
-    'Treat the SUBJECT as the primary prompt. Write a warm, grammatically flawless, conceptual announcement.',
-    'Only include Optional Note details if they add concrete facts without contradicting the Subject.',
-    'Return ONLY the final announcement text (no markdown fences, no labels, no signatures).',
-    `Subject: "${subject}"`,
-    `Optional Note: "${note}"`,
-  ].join('\n');
-}
-
-async function tryDirectClientProviders(subject, note, options, errors) {
-  const geminiKey =
-    options.geminiApiKey || getEnvValue(['VITE_GEMINI_API_KEY']);
-  const pollinationsKey =
-    options.pollinationsApiKey || getEnvValue(['VITE_POLLINATIONS_API_KEY']);
-
-  if (geminiKey) {
-    try {
-      const res = await fetchWithTimeout(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: buildDirectPrompt(subject, note) }] }],
-            generationConfig: { temperature: 0.4 },
-          }),
-        },
-        options.timeoutMs || DEFAULT_TIMEOUT_MS
-      );
-      if (!res.ok) throw new Error(`Gemini ${res.status}`);
-      const data = await res.json();
-      const text = cleanModelOutput(
-        data?.candidates?.[0]?.content?.parts?.map((p) => p?.text || '').join('')
-      );
-      if (text) return { text, source: 'gemini-direct', model: 'gemini-2.5-flash' };
-      errors.push('gemini-direct: empty response');
-    } catch (err) {
-      errors.push(`gemini-direct: ${err?.message || 'failed'}`);
-    }
-  }
-
-  if (pollinationsKey) {
-    try {
-      const res = await fetchWithTimeout(
-        'https://text.pollinations.ai/openai/chat/completions',
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${pollinationsKey}`,
-          },
-          body: JSON.stringify({
-            model: 'openai',
-            temperature: 0.4,
-            messages: [
-              {
-                role: 'system',
-                content: 'You write executive announcements for Awash Bank. Return only plain text.',
-              },
-              { role: 'user', content: buildDirectPrompt(subject, note) },
-            ],
-          }),
-        },
-        options.timeoutMs || DEFAULT_TIMEOUT_MS
-      );
-      if (!res.ok) throw new Error(`Pollinations ${res.status}`);
-      const data = await res.json();
-      const text = cleanModelOutput(data?.choices?.[0]?.message?.content || '');
-      if (text) return { text, source: 'pollinations-direct', model: 'openai' };
-      errors.push('pollinations-direct: empty response');
-    } catch (err) {
-      errors.push(`pollinations-direct: ${err?.message || 'failed'}`);
-    }
-  }
-
-  return null;
-}
-
 export async function formatAnnouncementMessage(rawInput = '', options = {}) {
   const subject = normalizeWhitespace(options.subject || '');
   const note = normalizeWhitespace(rawInput);
   const idea = subject || note;
 
-  if (!idea) {
-    return options.returnMeta
-      ? { text: '', source: 'none', model: null, errors: [] }
-      : '';
-  }
+  if (!idea) return '';
 
   const endpoint = options.endpoint || DEFAULT_ENDPOINT;
   const timeoutMs = options.timeoutMs || DEFAULT_TIMEOUT_MS;
-  const errors = [];
 
-  const payload = {
-    subject,
-    note,
-    idea,
-    branchName: normalizeWhitespace(options.branchName || ''),
-    managerName: normalizeWhitespace(options.managerName || ''),
-    preferredProvider: options.preferredProvider || 'auto',
-  };
+  const headers = { 'Content-Type': 'application/json' };
+  if (options.appToken) {
+    headers['X-App-Token'] = String(options.appToken).trim();
+  }
 
   try {
-    const result = await callWorkerEndpoint(endpoint, payload, timeoutMs);
-    if (result.text) {
-      return options.returnMeta ? result : result.text;
+    const res = await fetchWithTimeout(
+      endpoint,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          subject,
+          note,
+          idea,
+          branchName: normalizeWhitespace(options.branchName || ''),
+          managerName: normalizeWhitespace(options.managerName || ''),
+          preferredProvider: options.preferredProvider || 'auto',
+        }),
+      },
+      timeoutMs
+    );
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.text) {
+      throw new Error(data?.error || `Request failed (${res.status})`);
     }
-    errors.push('Worker returned empty text');
+
+    return cleanModelOutput(data.text);
   } catch (err) {
-    errors.push(err?.message || 'Worker endpoint unreachable');
+    if (options.throwOnError) throw err;
+    return localFallback(subject, note);
   }
-
-  if (options.allowDirectClientFallback) {
-    const direct = await tryDirectClientProviders(subject, note, options, errors);
-    if (direct) {
-      const result = { ...direct, errors };
-      return options.returnMeta ? result : result.text;
-    }
-  }
-
-  if (options.throwOnError) {
-    throw new Error(errors.join(' | '));
-  }
-
-  const text = localFallback(subject, note);
-  return options.returnMeta
-    ? { text, source: 'fallback', model: null, errors }
-    : text;
 }
