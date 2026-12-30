@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { supabase } from './lib/supabase';
 
-const STORAGE_KEY = 'branchfeed_v17_state';
+const STORAGE_KEY = 'branchfeed_v18_state';
 const DEFAULT_CATEGORIES = ['RTGS', 'Announcements', 'Commitments', 'Others'];
 const DISCUSSION_CATEGORIES = new Set(['Announcements', 'Commitments', 'Others']);
 const REACTION_EMOJIS = ['👍', '✅', '👏', '❤️'];
@@ -195,16 +195,16 @@ function BankLogo({ bankName, size = 'md' }) {
 }
 
 
-function AwashBrandBadge({ className = 'h-9 w-auto max-w-[140px]' }) {
+function AwashBrandBadge({ className = 'h-10 w-auto max-w-[140px]' }) {
   return (
     <div
-      className={`${className} rounded-lg bg-white px-2 py-0.5 flex items-center justify-center shadow-sm border border-white/40 shrink-0 overflow-hidden`}
+      className={`${className} bg-transparent flex items-center justify-center shrink-0 overflow-hidden select-none`}
       title="Awash Bank — Nurturing Like The River"
     >
       <img
         src="/banks/awash-bank.png"
         alt="Awash Bank"
-        className="h-full w-auto object-contain"
+        className="h-full w-auto object-contain mix-blend-screen drop-shadow-sm"
       />
     </div>
   );
@@ -519,8 +519,11 @@ export default function App() {
         contact: currentUser.contact,
         position: currentUser.position,
       });
+      if (!isSuperAdmin && (tab === 'dashboard' || tab === 'admin')) {
+        setTab('feed');
+      }
     }
-  }, [currentUser]);
+  }, [currentUser, isSuperAdmin, tab]);
 
   useEffect(() => {
     if (rtgsType === 'Incoming Rtgs') {
@@ -537,6 +540,11 @@ export default function App() {
     state.topics.forEach((t) => names.add(t.title));
     return Array.from(names);
   }, [state.topics]);
+
+  const feedCategories = useMemo(
+    () => allCategoryNames.filter((cat) => cat !== 'RTGS'),
+    [allCategoryNames]
+  );
 
   const allowedCategories = useMemo(() => {
     if (!currentUser) return [];
@@ -1072,6 +1080,7 @@ export default function App() {
 
   const visiblePosts = useMemo(() => {
     const filtered = visiblePoolPosts.filter((p) => {
+      if (p.category === 'RTGS') return false;
       if (showExpiredOnly && !isPostExpired(p)) return false;
       if (selectedCategory === 'all') return true;
       return p.category === selectedCategory;
@@ -1314,9 +1323,7 @@ export default function App() {
                     Branch Communications
                   </h1>
                 </div>
-                <p className="text-xs text-blue-50/95 mt-0.5 leading-snug">
-                  Sign in with the username and password assigned by Super Admin.
-                </p>
+
               </div>
             </div>
           </div>
@@ -1365,8 +1372,8 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-100 flex justify-center">
-      <div className="w-full max-w-md min-h-screen bg-white shadow-xl flex flex-col relative">
+    <div className="h-[100dvh] w-full overflow-hidden bg-slate-100 flex justify-center touch-pan-y">
+      <div className="w-full max-w-md h-[100dvh] bg-white shadow-xl flex flex-col relative overflow-hidden">
         {/* Header */}
         <header className="sticky top-0 z-20 bg-gradient-to-r from-[#1C245C] via-[#232d73] to-[#F37E22] text-white px-4 py-3.5 flex items-center justify-between shadow">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -1409,7 +1416,7 @@ export default function App() {
         )}
 
         {/* Main Content */}
-        <main className="flex-1 overflow-y-auto p-4 pb-24 space-y-4">
+        <main className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-4 pb-24 space-y-4 touch-pan-y">
           {tab === 'feed' && (
             <>
               {isSuperAdmin && expiredRtgsCount > 0 && (
@@ -1436,7 +1443,7 @@ export default function App() {
                 >
                   All
                 </button>
-                {allCategoryNames.map((cat) => (
+                {feedCategories.map((cat) => (
                   <button
                     key={cat}
                     type="button"
@@ -2185,17 +2192,23 @@ export default function App() {
         </main>
 
         {/* Bottom Navigation */}
-        <nav className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md bg-white border-t border-slate-200 px-1 py-2 grid grid-cols-7 gap-0.5 z-30">
-          <button
-            type="button"
-            onClick={() => setTab('dashboard')}
-            className={`flex flex-col items-center py-1 rounded-xl text-[9px] font-semibold ${
-              tab === 'dashboard' ? 'text-brandOrange bg-orange-50' : 'text-slate-500'
-            }`}
-          >
-            <CheckCircle2 className="w-4 h-4 mb-0.5" />
-            Dash
-          </button>
+        <nav
+          className={`fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md bg-white border-t border-slate-200 px-1 py-2 grid ${
+            isSuperAdmin ? 'grid-cols-7' : 'grid-cols-5'
+          } gap-0.5 z-30`}
+        >
+          {isSuperAdmin && (
+            <button
+              type="button"
+              onClick={() => setTab('dashboard')}
+              className={`flex flex-col items-center py-1 rounded-xl text-[9px] font-semibold ${
+                tab === 'dashboard' ? 'text-brandOrange bg-orange-50' : 'text-slate-500'
+              }`}
+            >
+              <CheckCircle2 className="w-4 h-4 mb-0.5" />
+              Dash
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setTab('feed')}
@@ -2236,16 +2249,18 @@ export default function App() {
             <MessageSquarePlus className="w-4 h-4 mb-0.5" />
             Post
           </button>
-          <button
-            type="button"
-            onClick={() => setTab('admin')}
-            className={`flex flex-col items-center py-1 rounded-xl text-[10px] font-semibold ${
-              tab === 'admin' ? 'text-brandNavy bg-blue-50' : 'text-slate-500'
-            }`}
-          >
-            <Shield className="w-4 h-4 mb-0.5" />
-            Admin
-          </button>
+          {isSuperAdmin && (
+            <button
+              type="button"
+              onClick={() => setTab('admin')}
+              className={`flex flex-col items-center py-1 rounded-xl text-[10px] font-semibold ${
+                tab === 'admin' ? 'text-brandNavy bg-blue-50' : 'text-slate-500'
+              }`}
+            >
+              <Shield className="w-4 h-4 mb-0.5" />
+              Admin
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setTab('profile')}
