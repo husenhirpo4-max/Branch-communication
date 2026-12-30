@@ -9,7 +9,7 @@ import {
   Check,
   X,
 } from 'lucide-react';
-import { getBankByName } from '../data/banks.js';
+import { getBankByName, getBankLogoCandidates } from '../data/banks.js';
 
 const REACTIONS = [
   { key: 'like', label: 'Like', icon: ThumbsUp },
@@ -23,6 +23,7 @@ export default function PostCardWithEngagement({
   showStatusBadge = false,
   isExpired = false,
   onToggleReaction,
+  onClearAllReactions,
   onAddReply,
   onEditPost,
   onDeletePost,
@@ -39,19 +40,10 @@ export default function PostCardWithEngagement({
 
   const isRtgs = post.type === 'Rtgs';
   const bankObj = isRtgs ? getBankByName(post.bankName || 'Abay Bank S.C') : null;
+  const logoCandidates = bankObj ? getBankLogoCandidates(bankObj) : [];
   const reactions = post.reactions || { like: [], love: [] };
   const replies = post.replies || [];
   const viewers = post.viewers || [];
-
-  const logoCandidates = bankObj
-    ? (() => {
-        const base = bankObj.logo.split('/').pop() || '';
-        const list = [`/banks/${base}`, `/public/banks/${base}`, `banks/${base}`];
-        if (base === 'cbe.png') list.push('/banks/CBE.png');
-        if (base === 'coop.png') list.push('/banks/COOP.png');
-        return list;
-      })()
-    : [];
 
   const handleReplySubmit = (e) => {
     e.preventDefault();
@@ -177,6 +169,16 @@ export default function PostCardWithEngagement({
               </button>
             );
           })}
+          {isSuperAdmin &&
+            ((reactions.like?.length || 0) + (reactions.love?.length || 0) > 0) && (
+              <button
+                type="button"
+                onClick={() => onClearAllReactions(post.id)}
+                className="rounded-full border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700"
+              >
+                Clear reactions
+              </button>
+            )}
           <span className="inline-flex items-center gap-1 rounded-full bg-slate-50 px-2.5 py-1 text-slate-600 border border-slate-200">
             <MessageSquare className="h-3.5 w-3.5" />
             <span>{replies.length}</span>

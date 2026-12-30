@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ETHIOPIAN_BANKS, getBankByName } from '../data/banks.js';
+import { ETHIOPIAN_BANKS, getBankByName, getBankLogoCandidates } from '../data/banks.js';
 
 export function formatMoneyInput(amount) {
   const cleaned = String(amount ?? '').replace(/,/g, '').trim();
@@ -11,27 +11,12 @@ export function formatMoneyInput(amount) {
   });
 }
 
-export function buildRtgsPostText({
-  direction,
-  bankName,
-  amount,
-  userProfile,
-}) {
+export function buildRtgsPostText({ direction, bankName, amount, userProfile }) {
   const isIncoming = direction !== 'Outgoing Rtgs';
   const label = isIncoming ? 'From' : 'To';
-  const branch =
-    userProfile?.branch ||
-    userProfile?.branchName ||
-    'Arsi Negele';
-  const contact =
-    userProfile?.contact ||
-    userProfile?.phone ||
-    '0911223344';
-  const manager =
-    userProfile?.fullName ||
-    userProfile?.manager ||
-    userProfile?.name ||
-    'Hussien Hirpo Boke';
+  const branch = userProfile?.branch || 'Arsi Negele';
+  const contact = userProfile?.contact || '0911223344';
+  const manager = userProfile?.fullName || userProfile?.name || 'Hussien Hirpo Boke';
 
   return [
     `${label}:${bankName || 'Abay Bank S.C'}`,
@@ -51,23 +36,10 @@ export default function RtgsComposer({
   onChangeAmount,
   userProfile,
 }) {
-  const [logoFallbackIdx, setLogoFallbackIdx] = useState(0);
+  const [logoIdx, setLogoIdx] = useState(0);
   const isIncoming = rtgsSubtype === 'Incoming Rtgs';
-  const bankObj = useMemo(
-    () => getBankByName(selectedBank) || ETHIOPIAN_BANKS[0],
-    [selectedBank]
-  );
-
-  const logoCandidates = useMemo(() => {
-    const base = bankObj.logo.split('/').pop() || '';
-    const candidates = [`/banks/${base}`, `/public/banks/${base}`, `banks/${base}`];
-    if (base === 'cbe.png') candidates.push('/banks/CBE.png');
-    if (base === 'coop.png') candidates.push('/banks/COOP.png');
-    return candidates;
-  }, [bankObj.logo]);
-
-  const activeLogoSrc =
-    logoCandidates[Math.min(logoFallbackIdx, logoCandidates.length - 1)];
+  const bankObj = useMemo(() => getBankByName(selectedBank), [selectedBank]);
+  const logoCandidates = useMemo(() => getBankLogoCandidates(bankObj), [bankObj]);
 
   const previewText = useMemo(
     () =>
@@ -102,27 +74,19 @@ export default function RtgsComposer({
         </label>
         <div className="flex items-center gap-2.5">
           <div className="flex h-11 w-14 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-transparent p-1">
-            <img
-              src={activeLogoSrc}
-              alt={bankObj.name}
-              className="h-full w-full object-contain bg-transparent"
-              onError={() => {
-                if (logoFallbackIdx < logoCandidates.length - 1) {
-                  setLogoFallbackIdx((i) => i + 1);
-                } else {
-                  setLogoFallbackIdx(logoCandidates.length);
-                }
-              }}
-              style={{
-                display:
-                  logoFallbackIdx >= logoCandidates.length ? 'none' : 'block',
-              }}
-            />
+            {logoIdx < logoCandidates.length && (
+              <img
+                src={logoCandidates[logoIdx]}
+                alt={bankObj.name}
+                className="h-full w-full object-contain bg-transparent"
+                onError={() => setLogoIdx((i) => i + 1)}
+              />
+            )}
           </div>
           <select
             value={bankObj.name}
             onChange={(e) => {
-              setLogoFallbackIdx(0);
+              setLogoIdx(0);
               onChangeBank(e.target.value);
             }}
             className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm"
@@ -144,14 +108,9 @@ export default function RtgsComposer({
           type="text"
           inputMode="decimal"
           value={amount}
-          onChange={(e) => {
-            const raw = e.target.value.replace(/[^0-9.,]/g, '');
-            onChangeAmount(raw);
-          }}
+          onChange={(e) => onChangeAmount(e.target.value.replace(/[^0-9.,]/g, ''))}
           onBlur={() => {
-            if (amount !== '') {
-              onChangeAmount(formatMoneyInput(amount));
-            }
+            if (amount !== '') onChangeAmount(formatMoneyInput(amount));
           }}
           placeholder="1,000.00"
           className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"

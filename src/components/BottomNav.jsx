@@ -20,7 +20,7 @@ const ALL_TABS = [
 ];
 
 export default function BottomNav({ activeTab, onSelect, isSuperAdmin }) {
-  const items = isSuperAdmin
+  const tabs = isSuperAdmin
     ? ALL_TABS
     : ALL_TABS.filter((t) =>
         ['feed', 'incoming', 'outgoing', 'post', 'profile'].includes(t.id)
@@ -29,7 +29,7 @@ export default function BottomNav({ activeTab, onSelect, isSuperAdmin }) {
   return (
     <nav className="fixed bottom-0 inset-x-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur safe-bottom">
       <div className="mx-auto flex max-w-2xl items-center justify-between px-1 py-1">
-        {items.map((tab) => {
+        {tabs.map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.id;
           return (
