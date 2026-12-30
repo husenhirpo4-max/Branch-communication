@@ -22,7 +22,7 @@ import {
 import { supabase } from './lib/supabase';
 import { generateAnnouncementFromIdea } from './lib/ai';
 
-const STORAGE_KEY = 'branchfeed_v21_state';
+const STORAGE_KEY = 'branchfeed_v23_state';
 const DEFAULT_CATEGORIES = ['RTGS', 'Announcements', 'Commitments', 'Others'];
 const DISCUSSION_CATEGORIES = new Set(['Announcements', 'Commitments', 'Others']);
 const REACTION_EMOJIS = ['👍', '✅', '👏', '❤️'];
