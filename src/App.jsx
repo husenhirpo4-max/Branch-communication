@@ -4,6 +4,15 @@ import BottomNav from './components/BottomNav.jsx';
 import RtgsComposer, { buildRtgsPostText } from './components/RtgsComposer.jsx';
 import PostCardWithEngagement from './components/PostCardWithEngagement.jsx';
 import SuperAdminUserCreator from './components/SuperAdminUserCreator.jsx';
+import {
+  loadUsersFromSupabase,
+  upsertUserToSupabase,
+  loadPostsFromSupabase,
+  insertPostToSupabase,
+  updatePostInSupabase,
+  deletePostFromSupabase,
+} from './lib/store.js';
+
 
 const STORAGE_USERS = 'bc_v28_users';
 const STORAGE_POSTS = 'bc_v28_posts';
@@ -90,6 +99,31 @@ export default function App() {
   useEffect(() => localStorage.setItem(STORAGE_POSTS, JSON.stringify(posts)), [posts]);
   useEffect(() => localStorage.setItem(STORAGE_LOGS, JSON.stringify(logs)), [logs]);
   useEffect(() => localStorage.setItem(STORAGE_SESSION, JSON.stringify(currentUser)), [currentUser]);
+
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      const [remoteUsers, remotePosts] = await Promise.all([
+        loadUsersFromSupabase(),
+        loadPostsFromSupabase(),
+      ]);
+      if (!active) return;
+      if (remoteUsers && remoteUsers.length) {
+        setUsers((prev) => {
+          const map = new Map(prev.map((u) => [u.username, u]));
+          for (const ru of remoteUsers) map.set(ru.username, ru);
+          return Array.from(map.values());
+        });
+      }
+      if (remotePosts && remotePosts.length) {
+        setPosts(remotePosts);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const isSuperAdmin =
     currentUser?.role === 'super_admin' || currentUser?.username === 'hussienh';
@@ -196,6 +230,7 @@ export default function App() {
     };
 
     setPosts((prev) => [newPost, ...prev]);
+    insertPostToSupabase(newPost);
     addLog('PUBLISH_POST', `${effectiveType} by ${currentUser.username}`);
     setPostBody('');
 
@@ -248,13 +283,19 @@ export default function App() {
 
   const handleEditPost = (postId, body) => {
     if (!isSuperAdmin) return;
-    setPosts((prev) => prev.map((p) => (p.id === postId ? { ...p, body } : p)));
+    setPosts((prev) => {
+      const next = prev.map((p) => (p.id === postId ? { ...p, body } : p));
+      const updated = next.find((p) => p.id === postId);
+      if (updated) updatePostInSupabase(updated);
+      return next;
+    });
     addLog('AMEND_POST', `Post ${postId}`);
   };
 
   const handleDeletePost = (postId) => {
     if (!isSuperAdmin) return;
     setPosts((prev) => prev.filter((p) => p.id !== postId));
+    deletePostFromSupabase(postId);
     addLog('DELETE_POST', `Post ${postId}`);
   };
 
@@ -290,6 +331,7 @@ export default function App() {
       userObj,
     ]);
     addLog('CREATE_USER', `Created @${userObj.username} (${userObj.branch})`);
+    upsertUserToSupabase(userObj);
   };
 
   if (!currentUser) {
