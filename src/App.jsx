@@ -1,11 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowDownLeft,
+  ArrowUpRight,
   Bell,
   CheckCircle2,
   ChevronRight,
   Edit3,
   FolderPlus,
   Home,
+  KeyRound,
+  Lock,
   LogOut,
   MessageSquarePlus,
   Plus,
@@ -15,8 +19,10 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
+import { supabase } from './lib/supabase';
 
-const STORAGE_KEY = 'branchfeed_v3_state';
+const STORAGE_KEY = 'branchfeed_v9_state';
+const DEFAULT_CATEGORIES = ['RTGS', 'Announcements', 'Commitments', 'Others'];
 
 const BANKS = [
   { name: "Abay Bank S.C.", logo: "/banks/abay-bank.png" },
@@ -49,7 +55,7 @@ const BANKS = [
   { name: "Tsehay Bank S.C.", logo: "/banks/tsehay-bank.png" },
   { name: "Wegagen Bank S.C.", logo: "/banks/wegagen-bank.png" },
   { name: "ZamZam Bank S.C.", logo: "/banks/zamzam-bank.png" },
-  { name: "Zemen Bank S.C.", logo: "/banks/zemen-bank.png" }
+  { name: "Zemen Bank S.C.", logo: "/banks/zemen-bank.png" },
 ];
 
 const BANK_CANDIDATES = {
@@ -89,7 +95,7 @@ const BANK_CANDIDATES = {
 function BankLogo({ bankName, size = 'md' }) {
   const candidates = BANK_CANDIDATES[bankName] || [];
   const [idx, setIdx] = useState(0);
-  const dims = size === 'sm' ? 'w-20 h-20' : 'w-28 h-28';
+  const px = size === 'sm' ? 80 : 112;
 
   useEffect(() => {
     setIdx(0);
@@ -106,7 +112,8 @@ function BankLogo({ bankName, size = 'md' }) {
       .toUpperCase();
     return (
       <div
-        className={`${dims} shrink-0 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-center text-[11px] font-extrabold text-brandNavy tracking-tight`}
+        style={{ width: px, height: px }}
+        className="shrink-0 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-center text-sm font-extrabold text-brandNavy tracking-tight"
         title={bankName}
       >
         {initials}
@@ -116,13 +123,14 @@ function BankLogo({ bankName, size = 'md' }) {
 
   return (
     <div
-      className={`${dims} shrink-0 rounded-xl border border-slate-200 bg-white p-1.5 flex items-center justify-center overflow-hidden shadow-xs`}
+      style={{ width: px, height: px }}
+      className="shrink-0 rounded-xl border border-slate-200 bg-white p-0.5 flex items-center justify-center overflow-hidden shadow-xs"
       title={bankName}
     >
       <img
         src={src}
         alt={`${bankName} logo`}
-        className="w-full h-full object-contain"
+        className="w-full h-full object-contain scale-110"
         onError={() => setIdx((prev) => prev + 1)}
       />
     </div>
@@ -131,23 +139,27 @@ function BankLogo({ bankName, size = 'md' }) {
 
 const INITIAL_USERS = [
   {
-    id: 'u-super-1',
+    id: 'u-super-hussienh',
+    username: 'hussienh',
+    password: '4105',
     fullName: 'Hussien Hirpo',
     branchName: 'Arsi Negele Branch',
     contact: '+251 960889933',
     position: 'Branch Manager',
     role: 'super_admin',
-    pin: '1234',
+    permissions: ['RTGS', 'Announcements', 'Commitments', 'Others'],
     active: true,
   },
   {
     id: 'u-staff-1',
+    username: 'girma',
+    password: '1111',
     fullName: 'Girma Deggefa',
     branchName: 'Arsi Negele Branch',
     contact: '+251 91 000 0002',
     position: 'Senior Teller',
     role: 'user',
-    pin: '0000',
+    permissions: ['RTGS'],
     active: true,
   },
 ];
@@ -192,7 +204,7 @@ const INITIAL_POSTS = [
     bankName: 'Abay Bank S.C.',
     amount: '1,500,000',
     content: '',
-    authorId: 'u-super-1',
+    authorId: 'u-super-hussienh',
     authorSnapshot: {
       fullName: 'Hussien Hirpo',
       branchName: 'Arsi Negele Branch',
@@ -202,7 +214,41 @@ const INITIAL_POSTS = [
     pinned: true,
     createdAt: '20:38',
   },
+  {
+    id: 'p-102',
+    category: 'RTGS',
+    rtgsType: 'Outgoing Rtgs',
+    bankDirection: 'To Bank',
+    bankName: 'Awash Bank S.C.',
+    amount: '850,000',
+    content: 'Settlement transfer',
+    authorId: 'u-super-hussienh',
+    authorSnapshot: {
+      fullName: 'Hussien Hirpo',
+      branchName: 'Arsi Negele Branch',
+      contact: '+251 960889933',
+      position: 'Branch Manager',
+    },
+    pinned: false,
+    createdAt: '20:45',
+  },
 ];
+
+function normalizeUser(u) {
+  const isSuper = u.role === 'super_admin' || u.username === 'hussienh';
+  return {
+    ...u,
+    username: (u.username || '').trim().toLowerCase(),
+    password: String(u.password ?? u.pin ?? '0000'),
+    role: isSuper ? 'super_admin' : 'user',
+    permissions: isSuper
+      ? Array.from(new Set([...DEFAULT_CATEGORIES, ...(u.permissions || [])]))
+      : Array.isArray(u.permissions)
+        ? u.permissions
+        : ['RTGS'],
+    active: u.active !== false,
+  };
+}
 
 function loadState() {
   try {
@@ -212,22 +258,29 @@ function loadState() {
         users: INITIAL_USERS,
         topics: INITIAL_TOPICS,
         posts: INITIAL_POSTS,
-        currentUserId: 'u-super-1',
+        currentUserId: null,
       };
     }
     const parsed = JSON.parse(raw);
+    const users =
+      Array.isArray(parsed.users) && parsed.users.length
+        ? parsed.users.map(normalizeUser)
+        : INITIAL_USERS;
+    const hasHussien = users.some((u) => u.username === 'hussienh');
+    const finalUsers = hasHussien ? users : [INITIAL_USERS[0], ...users];
+
     return {
-      users: Array.isArray(parsed.users) && parsed.users.length ? parsed.users : INITIAL_USERS,
+      users: finalUsers,
       topics: Array.isArray(parsed.topics) && parsed.topics.length ? parsed.topics : INITIAL_TOPICS,
       posts: Array.isArray(parsed.posts) ? parsed.posts : INITIAL_POSTS,
-      currentUserId: parsed.currentUserId || 'u-super-1',
+      currentUserId: parsed.currentUserId || null,
     };
   } catch {
     return {
       users: INITIAL_USERS,
       topics: INITIAL_TOPICS,
       posts: INITIAL_POSTS,
-      currentUserId: 'u-super-1',
+      currentUserId: null,
     };
   }
 }
@@ -237,6 +290,98 @@ export default function App() {
   const [tab, setTab] = useState('feed');
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [toast, setToast] = useState('');
+  const [syncStatus, setSyncStatus] = useState(supabase ? 'connecting' : 'local');
+
+  function mapDbUser(row) {
+    return normalizeUser({
+      id: row.id,
+      username: row.username,
+      password: row.password,
+      fullName: row.full_name,
+      branchName: row.branch_name,
+      contact: row.contact,
+      position: row.position,
+      role: row.role,
+      permissions: Array.isArray(row.permissions) ? row.permissions : ['RTGS'],
+      active: row.active !== false,
+    });
+  }
+
+  function mapDbTopic(row) {
+    return {
+      id: row.id,
+      title: row.title,
+      description: row.description || '',
+      createdBy: row.created_by || 'hussienh',
+      isOpen: row.is_open !== false,
+    };
+  }
+
+  function mapDbPost(row) {
+    return {
+      id: row.id,
+      category: row.category,
+      rtgsType: row.rtgs_type || '',
+      bankDirection: row.bank_direction || '',
+      bankName: row.bank_name || '',
+      amount: row.amount || '',
+      content: row.content || '',
+      authorId: row.author_id || null,
+      authorUsername: row.author_username || '',
+      authorSnapshot: row.author_snapshot || {
+        fullName: 'Hussien Hirpo',
+        branchName: 'Arsi Negele Branch',
+        contact: '+251 960889933',
+        position: 'Branch Manager',
+      },
+      pinned: Boolean(row.pinned),
+      createdAt: row.created_at || '',
+    };
+  }
+
+  useEffect(() => {
+    if (!supabase) return;
+    let cancelled = false;
+    async function hydrateFromSupabase() {
+      try {
+        const [usersRes, topicsRes, postsRes] = await Promise.all([
+          supabase.from('bf_users').select('*'),
+          supabase.from('bf_topics').select('*'),
+          supabase.from('bf_posts').select('*').order('inserted_at', { ascending: false }),
+        ]);
+        if (cancelled) return;
+        if (usersRes.error || topicsRes.error || postsRes.error) {
+          setSyncStatus('local');
+          return;
+        }
+        const dbUsers = (usersRes.data || []).map(mapDbUser);
+        const dbTopics = (topicsRes.data || []).map(mapDbTopic);
+        const dbPosts = (postsRes.data || []).map(mapDbPost);
+        setState((prev) => ({
+          ...prev,
+          users: dbUsers.length ? dbUsers : prev.users,
+          topics: dbTopics.length ? dbTopics : prev.topics,
+          posts: dbPosts,
+          currentUserId:
+            prev.currentUserId && dbUsers.some((u) => u.id === prev.currentUserId)
+              ? prev.currentUserId
+              : prev.currentUserId,
+        }));
+        setSyncStatus('synced');
+      } catch {
+        if (!cancelled) setSyncStatus('local');
+      }
+    }
+    hydrateFromSupabase();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Login state
+  const [loginUsername, setLoginUsername] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [loginError, setLoginError] = useState('');
 
   // Compose state
   const [whatCategory, setWhatCategory] = useState('RTGS');
@@ -252,24 +397,26 @@ export default function App() {
 
   // Super Admin: Add user
   const [newUser, setNewUser] = useState({
+    username: '',
+    password: '',
     fullName: '',
-    branchName: '',
+    branchName: 'Arsi Negele Branch',
     contact: '',
     position: '',
     role: 'user',
-    pin: '1111',
+    permissions: ['RTGS'],
   });
 
   const currentUser = useMemo(
-    () => state.users.find((u) => u.id === state.currentUserId) || state.users[0],
+    () => state.users.find((u) => u.id === state.currentUserId) || null,
     [state.users, state.currentUserId]
   );
 
   const [profileForm, setProfileForm] = useState({
-    fullName: currentUser.fullName,
-    branchName: currentUser.branchName,
-    contact: currentUser.contact,
-    position: currentUser.position,
+    fullName: '',
+    branchName: '',
+    contact: '',
+    position: '',
   });
 
   useEffect(() => {
@@ -277,12 +424,14 @@ export default function App() {
   }, [state]);
 
   useEffect(() => {
-    setProfileForm({
-      fullName: currentUser.fullName,
-      branchName: currentUser.branchName,
-      contact: currentUser.contact,
-      position: currentUser.position,
-    });
+    if (currentUser) {
+      setProfileForm({
+        fullName: currentUser.fullName,
+        branchName: currentUser.branchName,
+        contact: currentUser.contact,
+        position: currentUser.position,
+      });
+    }
   }, [currentUser]);
 
   useEffect(() => {
@@ -293,29 +442,75 @@ export default function App() {
     }
   }, [rtgsType]);
 
-  const isSuperAdmin = currentUser?.role === 'super_admin';
+  const isSuperAdmin = currentUser?.role === 'super_admin' || currentUser?.username === 'hussienh';
 
-  const openCategories = useMemo(() => {
-    const openTitles = state.topics.filter((t) => t.isOpen).map((t) => t.title);
-    const defaults = ['RTGS', 'Announcements', 'Commitments', 'Others'];
-    return openTitles.length ? openTitles : defaults;
+  const allCategoryNames = useMemo(() => {
+    const names = new Set(DEFAULT_CATEGORIES);
+    state.topics.forEach((t) => names.add(t.title));
+    return Array.from(names);
   }, [state.topics]);
 
-  useEffect(() => {
-    if (!openCategories.includes(whatCategory) && openCategories.length > 0) {
-      setWhatCategory(openCategories[0]);
+  const allowedCategories = useMemo(() => {
+    if (!currentUser) return [];
+    const openTitles = new Set(state.topics.filter((t) => t.isOpen).map((t) => t.title));
+    if (isSuperAdmin) {
+      return allCategoryNames.filter((cat) => openTitles.size === 0 || openTitles.has(cat) || DEFAULT_CATEGORIES.includes(cat));
     }
-  }, [openCategories, whatCategory]);
+    const userPerms = new Set(currentUser.permissions || []);
+    return allCategoryNames.filter((cat) => userPerms.has(cat) && openTitles.has(cat));
+  }, [currentUser, isSuperAdmin, state.topics, allCategoryNames]);
+
+  useEffect(() => {
+    if (allowedCategories.length > 0 && !allowedCategories.includes(whatCategory)) {
+      setWhatCategory(allowedCategories[0]);
+    }
+  }, [allowedCategories, whatCategory]);
 
   function notify(msg) {
     setToast(msg);
     setTimeout(() => setToast(''), 2600);
   }
 
+  function handleLogin(e) {
+    e.preventDefault();
+    const u = loginUsername.trim().toLowerCase();
+    const p = loginPassword.trim();
+    const matched = state.users.find(
+      (user) => user.active !== false && user.username.toLowerCase() === u && String(user.password) === p
+    );
+    if (!matched) {
+      setLoginError('Invalid username or password.');
+      return;
+    }
+    setLoginError('');
+    setLoginPassword('');
+    setState((prev) => ({ ...prev, currentUserId: matched.id }));
+    setTab('feed');
+    setSelectedCategory('all');
+    notify(`Signed in as ${matched.username}`);
+  }
+
+  function handleLogout() {
+    setState((prev) => ({ ...prev, currentUserId: null }));
+    setLoginUsername('');
+    setLoginPassword('');
+    notify('Signed out.');
+  }
+
   function handleCreatePost(e) {
     e.preventDefault();
-    if (!openCategories.includes(whatCategory)) {
-      return notify('Selected category is currently closed by Super Admin.');
+    if (!currentUser) return notify('Please sign in first.');
+
+    const topicObj = state.topics.find((t) => t.title === whatCategory);
+    if (topicObj && !topicObj.isOpen && !isSuperAdmin) {
+      return notify('This category is currently closed by Super Admin.');
+    }
+
+    const hasPermission =
+      isSuperAdmin || (Array.isArray(currentUser.permissions) && currentUser.permissions.includes(whatCategory));
+
+    if (!hasPermission) {
+      return notify(`You do not have access to post in ${whatCategory}.`);
     }
 
     if (whatCategory === 'RTGS') {
@@ -336,6 +531,7 @@ export default function App() {
       amount: whatCategory === 'RTGS' ? rtgsAmount.trim() : '',
       content: composeText.trim(),
       authorId: currentUser.id,
+      authorUsername: currentUser.username,
       authorSnapshot: {
         fullName: currentUser.fullName,
         branchName: currentUser.branchName,
@@ -347,16 +543,37 @@ export default function App() {
     };
 
     setState((prev) => ({ ...prev, posts: [post, ...prev.posts] }));
+    if (supabase) {
+      supabase.from('bf_posts').insert({
+        category: post.category,
+        rtgs_type: post.rtgsType,
+        bank_direction: post.bankDirection,
+        bank_name: post.bankName,
+        amount: post.amount,
+        content: post.content,
+        author_username: post.authorUsername,
+        author_snapshot: post.authorSnapshot,
+        pinned: post.pinned,
+        created_at: post.createdAt,
+      }).then(({ error }) => { if (error) notify('Saved locally (check Supabase table).'); });
+    }
     setRtgsAmount('');
     setComposeText('');
-    setSelectedCategory('all');
-    setTab('feed');
+
+    if (whatCategory === 'RTGS' && rtgsType === 'Incoming Rtgs') {
+      setTab('incoming');
+    } else if (whatCategory === 'RTGS' && rtgsType === 'Outgoing Rtgs') {
+      setTab('outgoing');
+    } else {
+      setSelectedCategory('all');
+      setTab('feed');
+    }
     notify('Posted to channel.');
   }
 
   function handleAddTopic(e) {
     e.preventDefault();
-    if (!isSuperAdmin) return notify('Only Super Admin can prepare topics.');
+    if (!isSuperAdmin) return notify('Only hussienh (Super Admin) can prepare topics.');
     const title = topicTitle.trim();
     if (!title) return notify('Topic title is required.');
 
@@ -364,15 +581,22 @@ export default function App() {
       id: `t-${Date.now()}`,
       title,
       description: topicDesc.trim() || 'Prepared by Super Admin.',
-      createdBy: currentUser.fullName,
+      createdBy: currentUser.username,
       isOpen: true,
     };
 
     setState((prev) => ({ ...prev, topics: [topic, ...prev.topics] }));
-    setWhatCategory(title);
+    if (supabase) {
+      supabase.from('bf_topics').upsert({
+        title: topic.title,
+        description: topic.description,
+        created_by: topic.createdBy,
+        is_open: topic.isOpen,
+      }, { onConflict: 'title' }).then(() => {});
+    }
     setTopicTitle('');
     setTopicDesc('');
-    notify('New topic added.');
+    notify('New category added.');
   }
 
   function toggleTopicOpen(topicId) {
@@ -381,7 +605,7 @@ export default function App() {
       ...prev,
       topics: prev.topics.map((t) => (t.id === topicId ? { ...t, isOpen: !t.isOpen } : t)),
     }));
-    notify('Topic status updated.');
+    notify('Category status updated.');
   }
 
   function deleteTopic(topicId) {
@@ -390,12 +614,27 @@ export default function App() {
       ...prev,
       topics: prev.topics.filter((t) => t.id !== topicId),
     }));
-    notify('Topic removed.');
+    notify('Category removed.');
+  }
+
+  function toggleNewUserPermission(perm) {
+    setNewUser((prev) => {
+      const exists = prev.permissions.includes(perm);
+      return {
+        ...prev,
+        permissions: exists ? prev.permissions.filter((p) => p !== perm) : [...prev.permissions, perm],
+      };
+    });
   }
 
   function handleAddUser(e) {
     e.preventDefault();
-    if (!isSuperAdmin) return notify('Only Super Admin can add users.');
+    if (!isSuperAdmin) return notify('Only hussienh (Super Admin) can create users.');
+    const username = newUser.username.trim().toLowerCase();
+    const password = newUser.password.trim();
+    if (!username || !password) {
+      return notify('Username and password are required.');
+    }
     if (
       !newUser.fullName.trim() ||
       !newUser.branchName.trim() ||
@@ -404,21 +643,90 @@ export default function App() {
     ) {
       return notify('Complete Full Name, Branch Name, Contact, and Position.');
     }
+    if (state.users.some((u) => u.username.toLowerCase() === username)) {
+      return notify('That username already exists.');
+    }
+
+    const role = newUser.role === 'super_admin' ? 'super_admin' : 'user';
+    const permissions =
+      role === 'super_admin'
+        ? Array.from(new Set([...allCategoryNames]))
+        : Array.from(new Set(newUser.permissions));
 
     const user = {
       id: `u-${Date.now()}`,
+      username,
+      password,
       fullName: newUser.fullName.trim(),
       branchName: newUser.branchName.trim(),
       contact: newUser.contact.trim(),
       position: newUser.position.trim(),
-      role: newUser.role === 'super_admin' ? 'super_admin' : 'user',
-      pin: (newUser.pin || '0000').trim(),
+      role,
+      permissions,
       active: true,
     };
 
     setState((prev) => ({ ...prev, users: [user, ...prev.users] }));
-    setNewUser({ fullName: '', branchName: '', contact: '', position: '', role: 'user', pin: '1111' });
-    notify('User added.');
+    if (supabase) {
+      supabase.from('bf_users').upsert({
+        username: user.username,
+        password: user.password,
+        full_name: user.fullName,
+        branch_name: user.branchName,
+        contact: user.contact,
+        position: user.position,
+        role: user.role,
+        permissions: user.permissions,
+        active: user.active,
+      }, { onConflict: 'username' }).then(() => {});
+    }
+    setNewUser({
+      username: '',
+      password: '',
+      fullName: '',
+      branchName: currentUser.branchName || 'Arsi Negele Branch',
+      contact: '',
+      position: '',
+      role: 'user',
+      permissions: ['RTGS'],
+    });
+    notify(`Created user ${username}`);
+  }
+
+  function toggleExistingUserPermission(userId, perm) {
+    if (!isSuperAdmin) return;
+    setState((prev) => ({
+      ...prev,
+      users: prev.users.map((u) => {
+        if (u.id !== userId || u.role === 'super_admin' || u.username === 'hussienh') return u;
+        const current = Array.isArray(u.permissions) ? u.permissions : [];
+        const next = current.includes(perm) ? current.filter((p) => p !== perm) : [...current, perm];
+        return { ...u, permissions: next };
+      }),
+    }));
+    notify('Access updated.');
+  }
+
+  function updateExistingUserPassword(userId, nextPassword) {
+    if (!isSuperAdmin) return;
+    const trimmed = nextPassword.trim();
+    if (!trimmed) return notify('Password cannot be empty.');
+    setState((prev) => ({
+      ...prev,
+      users: prev.users.map((u) => (u.id === userId ? { ...u, password: trimmed } : u)),
+    }));
+    notify('Password updated.');
+  }
+
+  function deleteUser(userId) {
+    if (!isSuperAdmin) return;
+    const target = state.users.find((u) => u.id === userId);
+    if (!target || target.username === 'hussienh') return notify('Cannot delete hussienh.');
+    setState((prev) => ({
+      ...prev,
+      users: prev.users.filter((u) => u.id !== userId),
+    }));
+    notify('User removed.');
   }
 
   function togglePinPost(postId) {
@@ -435,11 +743,15 @@ export default function App() {
       ...prev,
       posts: prev.posts.filter((p) => p.id !== postId),
     }));
+    if (supabase) {
+      supabase.from('bf_posts').delete().eq('id', postId).then(() => {});
+    }
     notify('Post deleted.');
   }
 
   function handleSaveProfile(e) {
     e.preventDefault();
+    if (!currentUser) return;
     if (
       !profileForm.fullName.trim() ||
       !profileForm.branchName.trim() ||
@@ -466,11 +778,19 @@ export default function App() {
     notify('Your profile was updated.');
   }
 
-  const filterCategories = useMemo(() => {
-    const names = new Set(['RTGS', 'Announcements', 'Commitments', 'Others']);
-    state.topics.forEach((t) => names.add(t.title));
-    return Array.from(names);
-  }, [state.topics]);
+  const incomingPosts = useMemo(() => {
+    const filtered = state.posts.filter(
+      (p) => p.category === 'RTGS' && p.rtgsType === 'Incoming Rtgs'
+    );
+    return [...filtered].sort((a, b) => Number(b.pinned) - Number(a.pinned));
+  }, [state.posts]);
+
+  const outgoingPosts = useMemo(() => {
+    const filtered = state.posts.filter(
+      (p) => p.category === 'RTGS' && p.rtgsType === 'Outgoing Rtgs'
+    );
+    return [...filtered].sort((a, b) => Number(b.pinned) - Number(a.pinned));
+  }, [state.posts]);
 
   const visiblePosts = useMemo(() => {
     const filtered =
@@ -484,12 +804,160 @@ export default function App() {
   const showBankFields = isRtgsActive && (rtgsType === 'Incoming Rtgs' || rtgsType === 'Outgoing Rtgs');
   const bankLabelPrefix = bankDirection === 'To Bank' ? 'To' : 'From';
 
+  function renderPostCard(post) {
+    const isRtgsPost = post.category === 'RTGS' && post.rtgsType;
+    const isIncoming = post.rtgsType === 'Incoming Rtgs';
+    const rtgsColorClass = isIncoming ? 'text-emerald-600 font-bold' : 'text-red-600 font-bold';
+    const prefix = post.bankDirection === 'To Bank' ? 'To' : 'From';
+
+    return (
+      <article
+        key={post.id}
+        className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm space-y-2"
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {post.pinned && (
+              <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
+                Pinned
+              </span>
+            )}
+            {!isRtgsPost && (
+              <span className="inline-block text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-blue-50 text-brandNavy">
+                {post.category}
+              </span>
+            )}
+          </div>
+          <span className="text-[11px] text-slate-400 shrink-0">{post.createdAt}</span>
+        </div>
+
+        {isRtgsPost ? (
+          <div className="flex items-start justify-between gap-3">
+            <div className="text-sm text-slate-800 space-y-0.5 leading-snug min-w-0">
+              <p className={`text-base ${rtgsColorClass}`}>{post.rtgsType}</p>
+              <p>
+                <span className="font-semibold">{prefix}:</span> {post.bankName}
+              </p>
+              <p>
+                <span className="font-semibold">Amount:</span> {post.amount}
+              </p>
+              <p>
+                <span className="font-semibold">Branch:</span> {post.authorSnapshot.branchName}
+              </p>
+              <p>
+                <span className="font-semibold">Contact:</span> {post.authorSnapshot.contact}
+              </p>
+              <p>
+                <span className="font-semibold">Manager:</span> {post.authorSnapshot.fullName}
+              </p>
+              {post.content && (
+                <p className="pt-1 text-slate-600 whitespace-pre-wrap">{post.content}</p>
+              )}
+            </div>
+            <BankLogo bankName={post.bankName} size="md" />
+          </div>
+        ) : (
+          <div className="text-sm text-slate-800 space-y-1">
+            <p className="whitespace-pre-wrap leading-relaxed">{post.content}</p>
+            <div className="text-xs text-slate-500 pt-1">
+              <p>
+                <span className="font-semibold">Branch:</span> {post.authorSnapshot.branchName}
+              </p>
+              <p>
+                <span className="font-semibold">Contact:</span> {post.authorSnapshot.contact}
+              </p>
+              <p>
+                <span className="font-semibold">Manager:</span> {post.authorSnapshot.fullName}
+              </p>
+            </div>
+          </div>
+        )}
+
+        {isSuperAdmin && (
+          <div className="pt-2 border-t border-slate-100 flex items-center justify-end gap-3 text-xs">
+            <button
+              type="button"
+              onClick={() => togglePinPost(post.id)}
+              className="text-brandNavy font-medium hover:underline"
+            >
+              {post.pinned ? 'Unpin' : 'Pin'}
+            </button>
+            <button
+              type="button"
+              onClick={() => deletePost(post.id)}
+              className="text-rose-600 font-medium inline-flex items-center gap-1 hover:underline"
+            >
+              <Trash2 className="w-3.5 h-3.5" /> Delete
+            </button>
+          </div>
+        )}
+      </article>
+    );
+  }
+
+  if (!currentUser) {
+    return (
+      <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4">
+        <div className="w-full max-w-sm bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden">
+          <div className="bg-brandNavy text-white px-5 py-5">
+            <div className="flex items-center gap-2">
+              <Lock className="w-5 h-5 text-orange-300" />
+              <h1 className="text-lg font-bold tracking-tight">BranchFeed Sign In</h1>
+            </div>
+            <p className="text-xs text-blue-100 mt-1">
+              Sign in with the username and password assigned by Super Admin.
+            </p>
+          </div>
+
+          <form onSubmit={handleLogin} className="p-5 space-y-3.5">
+            {loginError && (
+              <div className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs text-rose-700 font-medium">
+                {loginError}
+              </div>
+            )}
+
+            <div className="space-y-1">
+              <label className="block text-xs font-semibold text-slate-700">Username</label>
+              <input
+                type="text"
+                autoComplete="username"
+                value={loginUsername}
+                onChange={(e) => setLoginUsername(e.target.value)}
+                placeholder="Enter username"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brandNavy"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="block text-xs font-semibold text-slate-700">Password</label>
+              <input
+                type="password"
+                autoComplete="current-password"
+                value={loginPassword}
+                onChange={(e) => setLoginPassword(e.target.value)}
+                placeholder="Enter password"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brandNavy"
+              />
+            </div>
+
+            <button
+              type="submit"
+              className="w-full py-3 rounded-xl bg-brandOrange text-white font-semibold text-sm shadow hover:opacity-95 transition"
+            >
+              Sign In
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-slate-100 flex justify-center">
       <div className="w-full max-w-md min-h-screen bg-white shadow-xl flex flex-col relative">
         {/* Header */}
         <header className="sticky top-0 z-20 bg-brandNavy text-white px-4 py-3.5 flex items-center justify-between shadow">
-          <div>
+          <div className="min-w-0">
             <div className="flex items-center gap-2">
               <span className="font-bold text-lg tracking-tight">BranchFeed</span>
               <span className="text-[11px] px-2 py-0.5 rounded-full bg-white/15 font-medium">
@@ -497,17 +965,27 @@ export default function App() {
               </span>
             </div>
             <p className="text-xs text-blue-100 truncate max-w-[240px]">
-              {currentUser.fullName} · {currentUser.branchName}
+              {currentUser.username} · {currentUser.branchName}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setTab('profile')}
-            className="p-2 rounded-full bg-white/10 hover:bg-white/20 transition"
-            title="Profile & Switch User"
-          >
-            <Users className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setTab('profile')}
+              className="p-2 rounded-full bg-white/10 hover:bg-white/20 transition"
+              title="Profile"
+            >
+              <Users className="w-5 h-5" />
+            </button>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="p-2 rounded-full bg-white/10 hover:bg-white/20 transition"
+              title="Sign Out"
+            >
+              <LogOut className="w-5 h-5" />
+            </button>
+          </div>
         </header>
 
         {/* Toast */}
@@ -534,7 +1012,7 @@ export default function App() {
                 >
                   All
                 </button>
-                {filterCategories.map((cat) => (
+                {allCategoryNames.map((cat) => (
                   <button
                     key={cat}
                     type="button"
@@ -554,111 +1032,60 @@ export default function App() {
                 <div className="text-center py-12 bg-slate-50 rounded-2xl border border-dashed border-slate-200">
                   <Bell className="w-8 h-8 mx-auto text-slate-400 mb-2" />
                   <p className="text-sm font-medium text-slate-600">No posts in this category yet</p>
-                  <button
-                    type="button"
-                    onClick={() => setTab('compose')}
-                    className="mt-3 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brandNavy text-white text-xs font-semibold"
-                  >
-                    <Plus className="w-4 h-4" /> Create a Post
-                  </button>
+                  {allowedCategories.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setTab('compose')}
+                      className="mt-3 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brandNavy text-white text-xs font-semibold"
+                    >
+                      <Plus className="w-4 h-4" /> Create a Post
+                    </button>
+                  )}
                 </div>
               ) : (
-                <div className="space-y-3">
-                  {visiblePosts.map((post) => {
-                    const isRtgsPost = post.category === 'RTGS' && post.rtgsType;
-                    const isIncoming = post.rtgsType === 'Incoming Rtgs';
-                    const rtgsColorClass = isIncoming
-                      ? 'text-emerald-600 font-bold'
-                      : 'text-red-600 font-bold';
-                    const prefix = post.bankDirection === 'To Bank' ? 'To' : 'From';
-
-                    return (
-                      <article
-                        key={post.id}
-                        className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm space-y-2"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            {post.pinned && (
-                              <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
-                                Pinned
-                              </span>
-                            )}
-                            {!isRtgsPost && (
-                              <span className="inline-block text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-blue-50 text-brandNavy">
-                                {post.category}
-                              </span>
-                            )}
-                          </div>
-                          <span className="text-[11px] text-slate-400 shrink-0">{post.createdAt}</span>
-                        </div>
-
-                        {isRtgsPost ? (
-                          <div className="flex items-start justify-between gap-3">
-                            <div className="text-sm text-slate-800 space-y-0.5 leading-snug min-w-0">
-                              <p className={`text-base ${rtgsColorClass}`}>{post.rtgsType}</p>
-                              <p>
-                                <span className="font-semibold">{prefix}:</span> {post.bankName}
-                              </p>
-                              <p>
-                                <span className="font-semibold">Amount:</span> {post.amount}
-                              </p>
-                              <p>
-                                <span className="font-semibold">Branch:</span> {post.authorSnapshot.branchName}
-                              </p>
-                              <p>
-                                <span className="font-semibold">Contact:</span> {post.authorSnapshot.contact}
-                              </p>
-                              <p>
-                                <span className="font-semibold">Manager:</span> {post.authorSnapshot.fullName}
-                              </p>
-                              {post.content && (
-                                <p className="pt-1 text-slate-600 whitespace-pre-wrap">{post.content}</p>
-                              )}
-                            </div>
-                            <BankLogo bankName={post.bankName} size="md" />
-                          </div>
-                        ) : (
-                          <div className="text-sm text-slate-800 space-y-1">
-                            <p className="whitespace-pre-wrap leading-relaxed">{post.content}</p>
-                            <div className="text-xs text-slate-500 pt-1">
-                              <p>
-                                <span className="font-semibold">Branch:</span> {post.authorSnapshot.branchName}
-                              </p>
-                              <p>
-                                <span className="font-semibold">Contact:</span> {post.authorSnapshot.contact}
-                              </p>
-                              <p>
-                                <span className="font-semibold">Manager:</span> {post.authorSnapshot.fullName}
-                              </p>
-                            </div>
-                          </div>
-                        )}
-
-                        {isSuperAdmin && (
-                          <div className="pt-2 border-t border-slate-100 flex items-center justify-end gap-3 text-xs">
-                            <button
-                              type="button"
-                              onClick={() => togglePinPost(post.id)}
-                              className="text-brandNavy font-medium hover:underline"
-                            >
-                              {post.pinned ? 'Unpin' : 'Pin'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => deletePost(post.id)}
-                              className="text-rose-600 font-medium inline-flex items-center gap-1 hover:underline"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" /> Delete
-                            </button>
-                          </div>
-                        )}
-                      </article>
-                    );
-                  })}
-                </div>
+                <div className="space-y-3">{visiblePosts.map(renderPostCard)}</div>
               )}
             </>
+          )}
+
+          {tab === 'incoming' && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between rounded-2xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5">
+                <div className="flex items-center gap-2 text-emerald-800 font-bold text-sm">
+                  <ArrowDownLeft className="w-4 h-4" /> Incoming RTGS
+                </div>
+                <span className="text-xs font-semibold text-emerald-700">
+                  {incomingPosts.length} entries
+                </span>
+              </div>
+              {incomingPosts.length === 0 ? (
+                <div className="text-center py-12 bg-slate-50 rounded-2xl border border-dashed border-slate-200 text-sm text-slate-500">
+                  No Incoming RTGS posts yet.
+                </div>
+              ) : (
+                <div className="space-y-3">{incomingPosts.map(renderPostCard)}</div>
+              )}
+            </div>
+          )}
+
+          {tab === 'outgoing' && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between rounded-2xl bg-red-50 border border-red-200 px-3.5 py-2.5">
+                <div className="flex items-center gap-2 text-red-700 font-bold text-sm">
+                  <ArrowUpRight className="w-4 h-4" /> Outgoing RTGS
+                </div>
+                <span className="text-xs font-semibold text-red-600">
+                  {outgoingPosts.length} entries
+                </span>
+              </div>
+              {outgoingPosts.length === 0 ? (
+                <div className="text-center py-12 bg-slate-50 rounded-2xl border border-dashed border-slate-200 text-sm text-slate-500">
+                  No Outgoing RTGS posts yet.
+                </div>
+              ) : (
+                <div className="space-y-3">{outgoingPosts.map(renderPostCard)}</div>
+              )}
+            </div>
           )}
 
           {tab === 'compose' && (
@@ -666,145 +1093,155 @@ export default function App() {
               <div>
                 <h2 className="text-base font-bold text-slate-900">Post to Channel</h2>
                 <p className="text-xs text-slate-500">
-                  Select what you are posting and share your update with the branch channel.
+                  {isSuperAdmin
+                    ? 'Super Admin full posting access. Posts cannot be undone by standard users.'
+                    : 'Only categories granted by hussienh are available. Posts cannot be deleted or undone.'}
                 </p>
               </div>
 
-              <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-slate-700">What?</label>
-                <select
-                  value={whatCategory}
-                  onChange={(e) => setWhatCategory(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brandNavy"
-                >
-                  {openCategories.map((cat) => (
-                    <option key={cat} value={cat}>
-                      {cat}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {isRtgsActive && (
-                <div className="rounded-2xl border border-blue-100 bg-blue-50/40 p-3.5 space-y-3">
+              {allowedCategories.length === 0 ? (
+                <div className="rounded-2xl bg-amber-50 border border-amber-200 p-4 text-xs text-amber-900">
+                  You have not been granted posting access yet. Ask <strong>hussienh</strong> to assign access in Admin.
+                </div>
+              ) : (
+                <>
                   <div className="space-y-1.5">
-                    <label className="block text-xs font-semibold text-slate-700">RTGS Type</label>
+                    <label className="block text-xs font-semibold text-slate-700">What?</label>
                     <select
-                      value={rtgsType}
-                      onChange={(e) => setRtgsType(e.target.value)}
+                      value={whatCategory}
+                      onChange={(e) => setWhatCategory(e.target.value)}
                       className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brandNavy"
                     >
-                      <option value="Incoming Rtgs">Incoming Rtgs</option>
-                      <option value="Outgoing Rtgs">Outgoing Rtgs</option>
+                      {allowedCategories.map((cat) => (
+                        <option key={cat} value={cat}>
+                          {cat}
+                        </option>
+                      ))}
                     </select>
                   </div>
 
-                  {showBankFields && (
-                    <>
+                  {isRtgsActive && (
+                    <div className="rounded-2xl border border-blue-100 bg-blue-50/40 p-3.5 space-y-3">
                       <div className="space-y-1.5">
-                        <label className="block text-xs font-semibold text-slate-700">Direction</label>
+                        <label className="block text-xs font-semibold text-slate-700">RTGS Type</label>
                         <select
-                          value={bankDirection}
-                          onChange={(e) => setBankDirection(e.target.value)}
+                          value={rtgsType}
+                          onChange={(e) => setRtgsType(e.target.value)}
                           className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brandNavy"
                         >
-                          <option value="From Bank">From Bank</option>
-                          <option value="To Bank">To Bank</option>
+                          <option value="Incoming Rtgs">Incoming Rtgs</option>
+                          <option value="Outgoing Rtgs">Outgoing Rtgs</option>
                         </select>
                       </div>
 
-                      <div className="space-y-1.5">
-                        <label className="block text-xs font-semibold text-slate-700">{bankDirection}</label>
-                        <div className="flex items-center gap-2.5">
-                          <select
-                            value={selectedBank}
-                            onChange={(e) => setSelectedBank(e.target.value)}
-                            className="flex-1 rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brandNavy"
-                          >
-                            {BANKS.map((bank) => (
-                              <option key={bank.name} value={bank.name}>
-                                {bank.name}
-                              </option>
-                            ))}
-                          </select>
-                          <BankLogo bankName={selectedBank} size="sm" />
-                        </div>
-                      </div>
+                      {showBankFields && (
+                        <>
+                          <div className="space-y-1.5">
+                            <label className="block text-xs font-semibold text-slate-700">Direction</label>
+                            <select
+                              value={bankDirection}
+                              onChange={(e) => setBankDirection(e.target.value)}
+                              className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brandNavy"
+                            >
+                              <option value="From Bank">From Bank</option>
+                              <option value="To Bank">To Bank</option>
+                            </select>
+                          </div>
 
-                      <div className="space-y-1.5">
-                        <label className="block text-xs font-semibold text-slate-700">
-                          Amount ({rtgsType === 'Incoming Rtgs' ? 'Incoming' : 'Outgoing'})
-                        </label>
-                        <input
-                          type="text"
-                          inputMode="decimal"
-                          value={rtgsAmount}
-                          onChange={(e) => setRtgsAmount(e.target.value)}
-                          placeholder="e.g., 1,500,000.00"
-                          className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brandNavy"
-                        />
-                      </div>
+                          <div className="space-y-1.5">
+                            <label className="block text-xs font-semibold text-slate-700">{bankDirection}</label>
+                            <div className="flex items-center gap-2.5">
+                              <select
+                                value={selectedBank}
+                                onChange={(e) => setSelectedBank(e.target.value)}
+                                className="flex-1 rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brandNavy"
+                              >
+                                {BANKS.map((bank) => (
+                                  <option key={bank.name} value={bank.name}>
+                                    {bank.name}
+                                  </option>
+                                ))}
+                              </select>
+                              <BankLogo bankName={selectedBank} size="sm" />
+                            </div>
+                          </div>
 
-                      <div className="rounded-xl bg-white border border-slate-200 p-3 flex items-start justify-between gap-3 text-xs text-slate-700">
-                        <div className="space-y-0.5 min-w-0">
-                          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
-                            Feed Format Preview
-                          </p>
-                          <p
-                            className={`text-sm ${
-                              rtgsType === 'Incoming Rtgs'
-                                ? 'text-emerald-600 font-bold'
-                                : 'text-red-600 font-bold'
-                            }`}
-                          >
-                            {rtgsType}
-                          </p>
-                          <p>
-                            <span className="font-semibold">{bankLabelPrefix}:</span> {selectedBank}
-                          </p>
-                          <p>
-                            <span className="font-semibold">Amount:</span> {rtgsAmount || '—'}
-                          </p>
-                          <p>
-                            <span className="font-semibold">Branch:</span> {currentUser.branchName}
-                          </p>
-                          <p>
-                            <span className="font-semibold">Contact:</span> {currentUser.contact}
-                          </p>
-                          <p>
-                            <span className="font-semibold">Manager:</span> {currentUser.fullName}
-                          </p>
-                        </div>
-                        <BankLogo bankName={selectedBank} size="md" />
-                      </div>
-                    </>
+                          <div className="space-y-1.5">
+                            <label className="block text-xs font-semibold text-slate-700">
+                              Amount ({rtgsType === 'Incoming Rtgs' ? 'Incoming' : 'Outgoing'})
+                            </label>
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              value={rtgsAmount}
+                              onChange={(e) => setRtgsAmount(e.target.value)}
+                              placeholder="e.g., 1,500,000.00"
+                              className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brandNavy"
+                            />
+                          </div>
+
+                          <div className="rounded-xl bg-white border border-slate-200 p-3 flex items-start justify-between gap-3 text-xs text-slate-700">
+                            <div className="space-y-0.5 min-w-0">
+                              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                                Feed Format Preview
+                              </p>
+                              <p
+                                className={`text-sm ${
+                                  rtgsType === 'Incoming Rtgs'
+                                    ? 'text-emerald-600 font-bold'
+                                    : 'text-red-600 font-bold'
+                                }`}
+                              >
+                                {rtgsType}
+                              </p>
+                              <p>
+                                <span className="font-semibold">{bankLabelPrefix}:</span> {selectedBank}
+                              </p>
+                              <p>
+                                <span className="font-semibold">Amount:</span> {rtgsAmount || '—'}
+                              </p>
+                              <p>
+                                <span className="font-semibold">Branch:</span> {currentUser.branchName}
+                              </p>
+                              <p>
+                                <span className="font-semibold">Contact:</span> {currentUser.contact}
+                              </p>
+                              <p>
+                                <span className="font-semibold">Manager:</span> {currentUser.fullName}
+                              </p>
+                            </div>
+                            <BankLogo bankName={selectedBank} size="md" />
+                          </div>
+                        </>
+                      )}
+                    </div>
                   )}
-                </div>
+
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-semibold text-slate-700">
+                      {isRtgsActive ? 'Additional Note (Optional)' : 'Your Post'}
+                    </label>
+                    <textarea
+                      rows={isRtgsActive ? 2 : 5}
+                      value={composeText}
+                      onChange={(e) => setComposeText(e.target.value)}
+                      placeholder={
+                        isRtgsActive
+                          ? 'Optional reference or remark...'
+                          : `Write your ${whatCategory.toLowerCase()} update...`
+                      }
+                      className="w-full rounded-xl border border-slate-300 p-3 text-sm focus:outline-none focus:ring-2 focus:ring-brandNavy"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    className="w-full py-3 rounded-xl bg-brandOrange text-white font-semibold text-sm shadow active:scale-[0.99] transition"
+                  >
+                    Post
+                  </button>
+                </>
               )}
-
-              <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-slate-700">
-                  {isRtgsActive ? 'Additional Note (Optional)' : 'Your Post'}
-                </label>
-                <textarea
-                  rows={isRtgsActive ? 2 : 5}
-                  value={composeText}
-                  onChange={(e) => setComposeText(e.target.value)}
-                  placeholder={
-                    isRtgsActive
-                      ? 'Optional reference or remark...'
-                      : `Write your ${whatCategory.toLowerCase()} update...`
-                  }
-                  className="w-full rounded-xl border border-slate-300 p-3 text-sm focus:outline-none focus:ring-2 focus:ring-brandNavy"
-                />
-              </div>
-
-              <button
-                type="submit"
-                className="w-full py-3 rounded-xl bg-brandOrange text-white font-semibold text-sm shadow active:scale-[0.99] transition"
-              >
-                Post
-              </button>
             </form>
           )}
 
@@ -816,7 +1253,7 @@ export default function App() {
                     <Shield className="w-4 h-4" /> Super Admin Access Only
                   </div>
                   <p className="text-xs">
-                    Standard users can view posts, post inside prepared categories, and edit their own profile.
+                    Only <strong>hussienh</strong> can create users, assign posting access, or delete/pin posts.
                   </p>
                 </div>
               ) : (
@@ -866,14 +1303,16 @@ export default function App() {
                             >
                               {t.isOpen ? 'Close' : 'Open'}
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => deleteTopic(t.id)}
-                              className="p-1 text-rose-600"
-                              title="Delete category"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
+                            {!DEFAULT_CATEGORIES.includes(t.title) && (
+                              <button
+                                type="button"
+                                onClick={() => deleteTopic(t.id)}
+                                className="p-1 text-rose-600"
+                                title="Delete category"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            )}
                           </div>
                         </div>
                       ))}
@@ -882,9 +1321,25 @@ export default function App() {
 
                   <section className="rounded-2xl border border-slate-200 p-3.5 space-y-3">
                     <div className="flex items-center gap-2 font-bold text-sm text-slate-900">
-                      <UserPlus className="w-4 h-4 text-brandOrange" /> Add New User
+                      <UserPlus className="w-4 h-4 text-brandOrange" /> Create User & Assign Access
                     </div>
                     <form onSubmit={handleAddUser} className="space-y-2.5">
+                      <div className="grid grid-cols-2 gap-2">
+                        <input
+                          type="text"
+                          value={newUser.username}
+                          onChange={(e) => setNewUser({ ...newUser, username: e.target.value })}
+                          placeholder="Username"
+                          className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                        />
+                        <input
+                          type="text"
+                          value={newUser.password}
+                          onChange={(e) => setNewUser({ ...newUser, password: e.target.value })}
+                          placeholder="Password"
+                          className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                        />
+                      </div>
                       <input
                         type="text"
                         value={newUser.fullName}
@@ -918,9 +1373,34 @@ export default function App() {
                         onChange={(e) => setNewUser({ ...newUser, role: e.target.value })}
                         className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
                       >
-                        <option value="user">Standard User (Post & Edit Own Profile)</option>
-                        <option value="super_admin">Super Admin (Full Access)</option>
+                        <option value="user">Standard User (Post only, no delete/undo)</option>
+                        <option value="super_admin">Super Admin (Full Control)</option>
                       </select>
+
+                      {newUser.role === 'user' && (
+                        <div className="space-y-1.5 pt-1">
+                          <p className="text-xs font-semibold text-slate-700">Posting Access:</p>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            {allCategoryNames.map((perm) => {
+                              const checked = newUser.permissions.includes(perm);
+                              return (
+                                <label
+                                  key={perm}
+                                  className="flex items-center gap-2 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs cursor-pointer bg-slate-50"
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={() => toggleNewUserPermission(perm)}
+                                  />
+                                  <span className="truncate">{perm}</span>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
                       <button
                         type="submit"
                         className="w-full py-2.5 rounded-xl bg-brandOrange text-white text-xs font-semibold"
@@ -930,34 +1410,94 @@ export default function App() {
                     </form>
                   </section>
 
-                  <section className="space-y-2">
+                  <section className="space-y-2.5">
                     <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                      Users ({state.users.length})
+                      Users & Access ({state.users.length})
                     </h3>
-                    {state.users.map((u) => (
-                      <div
-                        key={u.id}
-                        className="rounded-xl border border-slate-200 p-3 flex items-center justify-between gap-2"
-                      >
-                        <div className="min-w-0">
-                          <p className="text-sm font-semibold text-slate-900 truncate">{u.fullName}</p>
-                          <p className="text-xs text-slate-500 truncate">
-                            {u.position} · {u.branchName}
-                          </p>
-                          <p className="text-[11px] text-slate-400">{u.contact}</p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setState((prev) => ({ ...prev, currentUserId: u.id }));
-                            notify(`Switched to ${u.fullName}`);
-                          }}
-                          className="shrink-0 text-xs px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 font-medium inline-flex items-center gap-1"
+                    {state.users.map((u) => {
+                      const isUserSuper = u.role === 'super_admin' || u.username === 'hussienh';
+                      return (
+                        <div
+                          key={u.id}
+                          className="rounded-xl border border-slate-200 p-3 space-y-2.5"
                         >
-                          Switch <ChevronRight className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    ))}
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="text-sm font-semibold text-slate-900 truncate">
+                                {u.username}{' '}
+                                <span className="text-[11px] font-normal text-slate-500">
+                                  ({u.fullName})
+                                </span>
+                              </p>
+                              <p className="text-xs text-slate-500 truncate">
+                                {u.position} · {u.branchName}
+                              </p>
+                              <p className="text-[11px] text-slate-400 flex items-center gap-1 mt-0.5">
+                                <KeyRound className="w-3 h-3" /> Password: {u.password}
+                              </p>
+                            </div>
+                            {!isUserSuper && (
+                              <button
+                                type="button"
+                                onClick={() => deleteUser(u.id)}
+                                className="p-1.5 text-rose-600 rounded-lg hover:bg-rose-50"
+                                title="Remove user"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            )}
+                          </div>
+
+                          {!isUserSuper ? (
+                            <div className="space-y-2 pt-1 border-t border-slate-100">
+                              <div className="grid grid-cols-2 gap-1.5">
+                                {allCategoryNames.map((perm) => {
+                                  const active = (u.permissions || []).includes(perm);
+                                  return (
+                                    <button
+                                      key={perm}
+                                      type="button"
+                                      onClick={() => toggleExistingUserPermission(u.id, perm)}
+                                      className={`px-2 py-1 rounded-lg text-[11px] font-semibold border text-left ${
+                                        active
+                                          ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                                          : 'bg-slate-50 border-slate-200 text-slate-500'
+                                      }`}
+                                    >
+                                      {active ? '✓ ' : '+ '}
+                                      {perm}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <input
+                                  type="text"
+                                  defaultValue={u.password}
+                                  id={`pwd-${u.id}`}
+                                  className="flex-1 rounded-lg border border-slate-200 px-2 py-1 text-xs"
+                                  placeholder="New password"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const el = document.getElementById(`pwd-${u.id}`);
+                                    if (el) updateExistingUserPassword(u.id, el.value);
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-semibold inline-flex items-center gap-1"
+                                >
+                                  Set Pass <ChevronRight className="w-3 h-3" />
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <p className="text-[11px] font-semibold text-brandNavy">
+                              Super Admin — Full Access (RTGS, Announcements, Commitments, Others & Moderation)
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })}
                   </section>
                 </>
               )}
@@ -972,7 +1512,7 @@ export default function App() {
                     <Edit3 className="w-4 h-4 text-brandNavy" /> My Profile
                   </h2>
                   <span className="text-[11px] px-2 py-0.5 rounded-full bg-blue-50 text-brandNavy font-semibold">
-                    {isSuperAdmin ? 'Super Admin' : 'User'}
+                    {currentUser.username}
                   </span>
                 </div>
 
@@ -1013,6 +1553,13 @@ export default function App() {
                   />
                 </div>
 
+                <div className="rounded-xl bg-slate-50 border border-slate-200 p-2.5 text-xs text-slate-600">
+                  <span className="font-semibold">Assigned Posting Access: </span>
+                  {isSuperAdmin
+                    ? 'All Categories (Full Control)'
+                    : (currentUser.permissions || []).join(', ') || 'None'}
+                </div>
+
                 <button
                   type="submit"
                   className="w-full py-2.5 rounded-xl bg-brandNavy text-white text-sm font-semibold"
@@ -1021,75 +1568,77 @@ export default function App() {
                 </button>
               </form>
 
-              <div className="rounded-2xl bg-slate-50 border border-slate-200 p-3.5 space-y-2">
-                <p className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
-                  <UserCheck className="w-4 h-4 text-brandOrange" /> Switch Active Account (Demo)
-                </p>
-                {state.users.map((u) => (
-                  <button
-                    key={u.id}
-                    type="button"
-                    onClick={() => {
-                      setState((prev) => ({ ...prev, currentUserId: u.id }));
-                      notify(`Signed in as ${u.fullName}`);
-                    }}
-                    className={`w-full text-left px-3 py-2 rounded-xl text-xs flex items-center justify-between border ${
-                      u.id === currentUser.id
-                        ? 'bg-white border-brandNavy font-semibold text-brandNavy'
-                        : 'bg-white/70 border-slate-200 text-slate-700'
-                    }`}
-                  >
-                    <span className="truncate">
-                      {u.fullName} · {u.role === 'super_admin' ? 'Super Admin' : 'User'}
-                    </span>
-                    <LogOut className="w-3.5 h-3.5 shrink-0 opacity-60" />
-                  </button>
-                ))}
-              </div>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="w-full py-2.5 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 text-sm font-semibold flex items-center justify-center gap-2"
+              >
+                <UserCheck className="w-4 h-4" /> Sign Out
+              </button>
             </div>
           )}
         </main>
 
         {/* Bottom Navigation */}
-        <nav className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md bg-white border-t border-slate-200 px-2 py-2 grid grid-cols-4 gap-1 z-30">
+        <nav className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md bg-white border-t border-slate-200 px-1 py-2 grid grid-cols-6 gap-0.5 z-30">
           <button
             type="button"
             onClick={() => setTab('feed')}
-            className={`flex flex-col items-center py-1 rounded-xl text-[11px] font-semibold ${
+            className={`flex flex-col items-center py-1 rounded-xl text-[10px] font-semibold ${
               tab === 'feed' ? 'text-brandNavy bg-blue-50' : 'text-slate-500'
             }`}
           >
-            <Home className="w-5 h-5 mb-0.5" />
+            <Home className="w-4 h-4 mb-0.5" />
             Feed
           </button>
           <button
             type="button"
+            onClick={() => setTab('incoming')}
+            className={`flex flex-col items-center py-1 rounded-xl text-[10px] font-semibold ${
+              tab === 'incoming' ? 'text-emerald-700 bg-emerald-50' : 'text-slate-500'
+            }`}
+          >
+            <ArrowDownLeft className="w-4 h-4 mb-0.5" />
+            Incoming
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('outgoing')}
+            className={`flex flex-col items-center py-1 rounded-xl text-[10px] font-semibold ${
+              tab === 'outgoing' ? 'text-red-700 bg-red-50' : 'text-slate-500'
+            }`}
+          >
+            <ArrowUpRight className="w-4 h-4 mb-0.5" />
+            Outgoing
+          </button>
+          <button
+            type="button"
             onClick={() => setTab('compose')}
-            className={`flex flex-col items-center py-1 rounded-xl text-[11px] font-semibold ${
+            className={`flex flex-col items-center py-1 rounded-xl text-[10px] font-semibold ${
               tab === 'compose' ? 'text-brandOrange bg-orange-50' : 'text-slate-500'
             }`}
           >
-            <MessageSquarePlus className="w-5 h-5 mb-0.5" />
+            <MessageSquarePlus className="w-4 h-4 mb-0.5" />
             Post
           </button>
           <button
             type="button"
             onClick={() => setTab('admin')}
-            className={`flex flex-col items-center py-1 rounded-xl text-[11px] font-semibold ${
+            className={`flex flex-col items-center py-1 rounded-xl text-[10px] font-semibold ${
               tab === 'admin' ? 'text-brandNavy bg-blue-50' : 'text-slate-500'
             }`}
           >
-            <Shield className="w-5 h-5 mb-0.5" />
+            <Shield className="w-4 h-4 mb-0.5" />
             Admin
           </button>
           <button
             type="button"
             onClick={() => setTab('profile')}
-            className={`flex flex-col items-center py-1 rounded-xl text-[11px] font-semibold ${
+            className={`flex flex-col items-center py-1 rounded-xl text-[10px] font-semibold ${
               tab === 'profile' ? 'text-brandNavy bg-blue-50' : 'text-slate-500'
             }`}
           >
-            <Users className="w-5 h-5 mb-0.5" />
+            <Users className="w-4 h-4 mb-0.5" />
             Profile
           </button>
         </nav>
