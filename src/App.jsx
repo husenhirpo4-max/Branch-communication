@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { supabase } from './lib/supabase';
 
-const STORAGE_KEY = 'branchfeed_v14_state';
+const STORAGE_KEY = 'branchfeed_v13_state';
 const DEFAULT_CATEGORIES = ['RTGS', 'Announcements', 'Commitments', 'Others'];
 const DISCUSSION_CATEGORIES = new Set(['Announcements', 'Commitments', 'Others']);
 const REACTION_EMOJIS = ['👍', '✅', '👏', '❤️'];
@@ -188,10 +188,10 @@ function BankLogo({ bankName, size = 'md' }) {
 }
 
 
-function AwashBrandBadge({ className = 'h-9 w-auto max-w-[140px]' }) {
+function AwashBrandBadge({ className = 'h-9 w-auto max-w-[132px]' }) {
   return (
     <div
-      className={`${className} rounded-lg bg-white px-2 py-0.5 flex items-center justify-center shadow-sm border border-white/40 shrink-0 overflow-hidden`}
+      className={`${className} rounded-lg bg-white px-1.5 py-0.5 flex items-center justify-center shadow-sm border border-white/40 shrink-0 overflow-hidden`}
       title="Awash Bank — Nurturing Like The River"
     >
       <img
