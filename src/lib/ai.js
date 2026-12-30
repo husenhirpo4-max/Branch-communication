@@ -3,13 +3,41 @@ const GEMINI_API_KEY =
   import.meta.env.NEXT_PUBLIC_GEMINI_API_KEY ||
   '';
 
+function buildExampleStyleDraft(idea) {
+  const raw = String(idea || '').trim();
+  const lower = raw.toLowerCase();
+
+  let bodySentence;
+  if (lower.includes('meeting') && lower.includes('tomorrow morning')) {
+    bodySentence =
+      'Please be informed that there will be a meeting tomorrow morning. All concerned staff members are expected to attend on time.';
+  } else {
+    const cleaned = raw
+      .replace(/^every\s*body\s+have\s+to\s+be\s+informed\s+(as|that)\s+/i, '')
+      .replace(/^please\s+inform\s+(everyone|all)?\s*/i, '')
+      .trim();
+    const sentence = cleaned.charAt(0).toLowerCase() + cleaned.slice(1);
+    const noDot = sentence.replace(/[.!?]+$/, '');
+    bodySentence = `Please be informed that ${noDot}. All concerned staff members are expected to take note and act accordingly.`;
+  }
+
+  return [
+    'Dear All,',
+    bodySentence,
+    'Your presence and punctuality are highly appreciated.',
+    'Thank you.',
+  ].join('\n\n');
+}
+
 export async function generateAnnouncementFromIdea({ idea, branchName, managerName }) {
   const cleanIdea = String(idea || '').trim();
   if (!cleanIdea) {
     throw new Error('Please write an idea for the announcement first.');
   }
 
-  // 1. Try Cloudflare Worker secret-backed endpoint first
+  let workerError = '';
+
+  // 1. Cloudflare Worker secret-backed endpoint (/api/generate-announcement)
   try {
     const workerRes = await fetch('/api/generate-announcement', {
       method: 'POST',
@@ -20,29 +48,41 @@ export async function generateAnnouncementFromIdea({ idea, branchName, managerNa
         managerName: managerName || '',
       }),
     });
+
     if (workerRes.ok) {
       const data = await workerRes.json();
       if (data?.text) {
-        return { text: String(data.text).trim(), source: data.source || 'gemini' };
+        return { text: String(data.text).trim(), source: 'gemini' };
       }
+      workerError = 'Worker returned empty AI response.';
+    } else {
+      const errJson = await workerRes.json().catch(() => ({}));
+      workerError =
+        errJson?.error ||
+        (workerRes.status === 404
+          ? 'Worker /api/generate-announcement route not deployed yet.'
+          : `Worker AI error (${workerRes.status}).`);
     }
   } catch {
-    // Fall through to client key or local draft
+    workerError = 'Could not reach /api/generate-announcement on Worker.';
   }
 
-  // 2. Optional direct client key fallback (if configured at build time)
+  // 2. Optional direct client key (if configured at build time)
   if (GEMINI_API_KEY) {
     try {
       const prompt = [
-        'You are a senior banking communications specialist at Awash Bank.',
-        'Turn the following raw idea into a clear, concise, authoritative, and polished branch announcement.',
-        'Keep it ready to post in a mobile branch feed. Do not include markdown code fences.',
-        branchName ? `Branch: ${branchName}` : '',
-        managerName ? `Issued by: ${managerName}` : '',
+        'Rewrite the following branch announcement idea into a clean, polite, professional message.',
+        'Follow this exact structure and tone:',
+        'Dear All,',
+        '',
+        '<clear announcement sentence(s)>',
+        '',
+        'Your presence and punctuality are highly appreciated.',
+        '',
+        'Thank you.',
+        'Do not add markdown code fences or extra headers.',
         `Idea: ${cleanIdea}`,
-      ]
-        .filter(Boolean)
-        .join('\n');
+      ].join('\n');
 
       const res = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
@@ -69,20 +109,13 @@ export async function generateAnnouncementFromIdea({ idea, branchName, managerNa
         }
       }
     } catch {
-      // Fall through to local structured polish
+      // Fall through to structured local draft
     }
   }
 
-  const formatted = cleanIdea.charAt(0).toUpperCase() + cleanIdea.slice(1);
-  const hasPeriod = /[.!?]$/.test(formatted);
-  const polished = [
-    `Official Branch Announcement — ${branchName || 'Awash Bank Branch'}`,
-    `${formatted}${hasPeriod ? '' : '.'}`,
-    'All team members are requested to take note and execute promptly.',
-    managerName ? `— ${managerName}` : '',
-  ]
-    .filter(Boolean)
-    .join('\n\n');
-
-  return { text: polished, source: 'fallback' };
+  return {
+    text: buildExampleStyleDraft(cleanIdea),
+    source: 'fallback',
+    reason: workerError || 'Gemini API unavailable.',
+  };
 }
