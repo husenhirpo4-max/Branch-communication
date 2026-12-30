@@ -1,7 +1,7 @@
 const MODELS = [
   'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
   'gemini-2.0-flash',
-  'gemini-1.5-flash',
 ];
 
 function jsonResponse(data, status = 200) {
@@ -12,6 +12,13 @@ function jsonResponse(data, status = 200) {
       'Cache-Control': 'no-store',
     },
   });
+}
+
+function stripMarkdownFences(text) {
+  return String(text || '')
+    .replace(/^```[a-zA-Z]*\n?/g, '')
+    .replace(/\n?```$/g, '')
+    .trim();
 }
 
 function buildPrompt(body, idea) {
@@ -74,7 +81,7 @@ export default {
         }
 
         const prompt = buildPrompt(body, idea);
-        let lastError = '';
+        const errors = [];
 
         for (const model of MODELS) {
           const geminiRes = await fetch(
@@ -92,24 +99,24 @@ export default {
 
           if (geminiRes.ok) {
             const data = await geminiRes.json();
-            const text =
+            const rawText =
               data?.candidates?.[0]?.content?.parts
                 ?.map((p) => p?.text || '')
-                .join('')
-                .trim() || '';
+                .join('') || '';
+            const text = stripMarkdownFences(rawText);
 
             if (text) {
               return jsonResponse({ text, source: 'gemini', model }, 200);
             }
-            lastError = `${model} returned empty response`;
+            errors.push(`${model}: empty response`);
           } else {
             const errText = await geminiRes.text().catch(() => '');
-            lastError = `${model} (${geminiRes.status}): ${errText.slice(0, 220)}`;
+            errors.push(`${model} (${geminiRes.status}): ${errText.slice(0, 180)}`);
           }
         }
 
         return jsonResponse(
-          { error: `Gemini API failed across models: ${lastError}` },
+          { error: `Gemini API failed across models: ${errors.join(' | ')}` },
           502
         );
       } catch (err) {
