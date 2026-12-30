@@ -1,7 +1,7 @@
 import React from 'react';
 import {
-  CheckCircle2,
-  Home,
+  LayoutDashboard,
+  Megaphone,
   ArrowDownLeft,
   ArrowUpRight,
   PlusSquare,
@@ -10,11 +10,11 @@ import {
 } from 'lucide-react';
 
 const TABS = [
-  { id: 'dash', label: 'Dash', icon: CheckCircle2, superOnly: true },
-  { id: 'feed', label: 'Feed', icon: Home },
-  { id: 'incoming', label: 'Incoming', icon: ArrowDownLeft },
-  { id: 'outgoing', label: 'Outgoing', icon: ArrowUpRight },
-  { id: 'post', label: 'Post', icon: PlusSquare },
+  { id: 'dash', label: 'Dash', icon: LayoutDashboard, superOnly: true },
+  { id: 'feed', label: 'Feed', icon: Megaphone },
+  { id: 'incoming', label: 'Incoming Rtgs', icon: ArrowDownLeft },
+  { id: 'outgoing', label: 'Outgoing Rtgs', icon: ArrowUpRight },
+  { id: 'post', label: 'Posts', icon: PlusSquare },
   { id: 'admin', label: 'Admin', icon: Shield },
   { id: 'profile', label: 'Profile', icon: UserCheck },
 ];
@@ -24,7 +24,7 @@ export default function BottomNav({ activeTab, onSelect, isSuperAdmin }) {
 
   return (
     <nav className="fixed bottom-0 inset-x-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur safe-bottom">
-      <div className="mx-auto flex max-w-2xl items-center justify-around px-1 py-1.5">
+      <div className="mx-auto flex max-w-2xl items-center justify-between px-1 py-1">
         {items.map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.id;
@@ -33,14 +33,14 @@ export default function BottomNav({ activeTab, onSelect, isSuperAdmin }) {
               key={tab.id}
               type="button"
               onClick={() => onSelect(tab.id)}
-              className={`flex flex-col items-center gap-0.5 rounded-xl px-2.5 py-1 text-[11px] font-medium transition ${
+              className={`flex min-w-0 flex-1 flex-col items-center gap-0.5 rounded-xl px-1 py-1 text-[10px] leading-tight transition ${
                 active
-                  ? 'bg-[#E65100]/10 text-[#E65100] font-semibold'
-                  : 'text-slate-600 hover:bg-slate-100'
+                  ? 'bg-[#E65100]/12 text-[#E65100] font-bold'
+                  : 'text-[#26399A]/80 hover:bg-[#26399A]/5 font-medium'
               }`}
             >
-              <Icon className="h-4 w-4" />
-              <span>{tab.label}</span>
+              <Icon className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate max-w-full">{tab.label}</span>
             </button>
           );
         })}
