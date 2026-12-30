@@ -1,13 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Sparkles, Send, RefreshCw, ShieldCheck, CheckCircle2, AlertTriangle } from 'lucide-react';
-import AwashHeader from './components/AwashHeader';
-import BottomNav from './components/BottomNav';
+import AwashHeader from './components/AwashHeader.jsx';
+import BottomNav from './components/BottomNav.jsx';
 import {
   generateAnnouncementFromIdea,
   fetchAiStatus,
   buildConceptualDraft,
-} from './lib/ai';
-import { supabase } from './lib/supabase';
+} from './lib/ai.js';
+import { supabase } from './lib/supabase.js';
 
 const SUPER_ADMIN = { username: 'hussienh', code: '4105', role: 'super_admin', name: 'Hussien Hirpo' };
 const STORAGE_KEY = 'awash_branch_comm_v24';
@@ -48,7 +48,6 @@ export default function App() {
     }
   });
 
-  // Post form state
   const [postType, setPostType] = useState('Announcements');
   const [idea, setIdea] = useState('');
   const [postBody, setPostBody] = useState('');
