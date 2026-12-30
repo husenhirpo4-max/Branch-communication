@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { supabase } from './lib/supabase';
 
-const STORAGE_KEY = 'branchfeed_v13_state';
+const STORAGE_KEY = 'branchfeed_v17_state';
 const DEFAULT_CATEGORIES = ['RTGS', 'Announcements', 'Commitments', 'Others'];
 const DISCUSSION_CATEGORIES = new Set(['Announcements', 'Commitments', 'Others']);
 const REACTION_EMOJIS = ['👍', '✅', '👏', '❤️'];
@@ -34,6 +34,7 @@ const EXPIRY_OPTIONS = [
   { label: '4 Hours', minutes: 240 },
   { label: '8 Hours', minutes: 480 },
   { label: '24 Hours', minutes: 1440 },
+  { label: 'Custom', minutes: -1 },
 ];
 
 function formatAmountInput(raw) {
@@ -55,6 +56,12 @@ function isPostExpired(post) {
   const expMs = new Date(post.expiresAt).getTime();
   if (Number.isNaN(expMs)) return false;
   return Date.now() >= expMs;
+}
+
+function getExpiryTimestamp(minutes, customMinutes) {
+  const mins = Number(minutes) === -1 ? Number(customMinutes) : Number(minutes);
+  if (!mins || Number.isNaN(mins) || mins <= 0) return null;
+  return new Date(Date.now() + mins * 60 * 1000).toISOString();
 }
 
 function formatExpiryLabel(expiresAt) {
@@ -188,10 +195,10 @@ function BankLogo({ bankName, size = 'md' }) {
 }
 
 
-function AwashBrandBadge({ className = 'h-9 w-auto max-w-[132px]' }) {
+function AwashBrandBadge({ className = 'h-9 w-auto max-w-[140px]' }) {
   return (
     <div
-      className={`${className} rounded-lg bg-white px-1.5 py-0.5 flex items-center justify-center shadow-sm border border-white/40 shrink-0 overflow-hidden`}
+      className={`${className} rounded-lg bg-white px-2 py-0.5 flex items-center justify-center shadow-sm border border-white/40 shrink-0 overflow-hidden`}
       title="Awash Bank — Nurturing Like The River"
     >
       <img
@@ -402,6 +409,7 @@ export default function App() {
       expiresAt: row.expires_at || null,
       reactions: row.reactions && typeof row.reactions === 'object' ? row.reactions : {},
       replies: Array.isArray(row.replies) ? row.replies : [],
+      seenBy: Array.isArray(row.seen_by) ? row.seen_by : [],
       createdAt: row.created_at || '',
     };
   }
@@ -424,16 +432,22 @@ export default function App() {
         const dbUsers = (usersRes.data || []).map(mapDbUser);
         const dbTopics = (topicsRes.data || []).map(mapDbTopic);
         const dbPosts = (postsRes.data || []).map(mapDbPost);
-        setState((prev) => ({
-          ...prev,
-          users: dbUsers.length ? dbUsers : prev.users,
-          topics: dbTopics.length ? dbTopics : prev.topics,
-          posts: dbPosts,
-          currentUserId:
-            prev.currentUserId && dbUsers.some((u) => u.id === prev.currentUserId)
-              ? prev.currentUserId
-              : prev.currentUserId,
-        }));
+        setState((prev) => {
+          const byUsername = new Map();
+          for (const u of prev.users || []) byUsername.set(u.username, u);
+          for (const u of dbUsers) byUsername.set(u.username, u);
+          const mergedUsers = Array.from(byUsername.values());
+          return {
+            ...prev,
+            users: mergedUsers.length ? mergedUsers : prev.users,
+            topics: dbTopics.length ? dbTopics : prev.topics,
+            posts: dbPosts.length ? dbPosts : prev.posts,
+            currentUserId:
+              prev.currentUserId && mergedUsers.some((u) => u.id === prev.currentUserId)
+                ? prev.currentUserId
+                : prev.currentUserId,
+          };
+        });
         setSyncStatus('synced');
       } catch {
         if (!cancelled) setSyncStatus('local');
@@ -458,8 +472,12 @@ export default function App() {
   const [rtgsAmount, setRtgsAmount] = useState('');
   const [composeText, setComposeText] = useState('');
   const [expiryMinutes, setExpiryMinutes] = useState(60);
+  const [customExpiryValue, setCustomExpiryValue] = useState('30');
+  const [customExpiryUnit, setCustomExpiryUnit] = useState('minutes');
   const [replyDrafts, setReplyDrafts] = useState({});
   const [showExpiredOnly, setShowExpiredOnly] = useState(false);
+  const [dashFilter, setDashFilter] = useState('all');
+  const [dashSearch, setDashSearch] = useState('');
 
   // Super Admin: Add topic
   const [topicTitle, setTopicTitle] = useState('');
@@ -613,12 +631,14 @@ export default function App() {
         position: currentUser.position,
       },
       pinned: false,
-      expiresAt:
-        whatCategory === 'RTGS' && Number(expiryMinutes) > 0
-          ? new Date(Date.now() + Number(expiryMinutes) * 60 * 1000).toISOString()
-          : null,
+      expiresAt: (() => {
+        const rawNum = Number(customExpiryValue) || 0;
+        const customMins = customExpiryUnit === 'hours' ? rawNum * 60 : rawNum;
+        return getExpiryTimestamp(expiryMinutes, customMins);
+      })(),
       reactions: {},
       replies: [],
+      seenBy: [currentUser.username],
       createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
 
@@ -637,6 +657,7 @@ export default function App() {
         expires_at: post.expiresAt,
         reactions: post.reactions,
         replies: post.replies,
+        seen_by: post.seenBy,
         created_at: post.createdAt,
       }).then(({ error }) => { if (error) notify('Saved locally (check Supabase table).'); });
     }
@@ -784,7 +805,27 @@ export default function App() {
         if (u.id !== userId || u.role === 'super_admin' || u.username === 'hussienh') return u;
         const current = Array.isArray(u.permissions) ? u.permissions : [];
         const next = current.includes(perm) ? current.filter((p) => p !== perm) : [...current, perm];
-        return { ...u, permissions: next };
+        const updatedUser = { ...u, permissions: next };
+        if (supabase) {
+          supabase
+            .from('bf_users')
+            .upsert(
+              {
+                username: updatedUser.username,
+                password: updatedUser.password,
+                full_name: updatedUser.fullName,
+                branch_name: updatedUser.branchName,
+                contact: updatedUser.contact,
+                position: updatedUser.position,
+                role: updatedUser.role,
+                permissions: updatedUser.permissions,
+                active: updatedUser.active,
+              },
+              { onConflict: 'username' }
+            )
+            .then(() => {});
+        }
+        return updatedUser;
       }),
     }));
     notify('Access updated.');
@@ -796,7 +837,30 @@ export default function App() {
     if (!trimmed) return notify('Password cannot be empty.');
     setState((prev) => ({
       ...prev,
-      users: prev.users.map((u) => (u.id === userId ? { ...u, password: trimmed } : u)),
+      users: prev.users.map((u) => {
+        if (u.id !== userId) return u;
+        const updatedUser = { ...u, password: trimmed };
+        if (supabase) {
+          supabase
+            .from('bf_users')
+            .upsert(
+              {
+                username: updatedUser.username,
+                password: updatedUser.password,
+                full_name: updatedUser.fullName,
+                branch_name: updatedUser.branchName,
+                contact: updatedUser.contact,
+                position: updatedUser.position,
+                role: updatedUser.role,
+                permissions: updatedUser.permissions,
+                active: updatedUser.active,
+              },
+              { onConflict: 'username' }
+            )
+            .then(() => {});
+        }
+        return updatedUser;
+      }),
     }));
     notify('Password updated.');
   }
@@ -809,6 +873,9 @@ export default function App() {
       ...prev,
       users: prev.users.filter((u) => u.id !== userId),
     }));
+    if (supabase) {
+      supabase.from('bf_users').delete().eq('username', target.username).then(() => {});
+    }
     notify('User removed.');
   }
 
@@ -871,6 +938,7 @@ export default function App() {
       authorUsername: currentUser.username,
       authorName: currentUser.fullName,
       branchName: currentUser.branchName,
+      position: currentUser.position || '',
       text,
       createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
@@ -921,9 +989,62 @@ export default function App() {
     notify('Your profile was updated.');
   }
 
+  const dashboardMetrics = useMemo(() => {
+    const totalPosts = state.posts.length;
+    const expiredPosts = state.posts.filter((p) => isPostExpired(p));
+    const activePosts = totalPosts - expiredPosts.length;
+    const incomingRtgs = state.posts.filter((p) => p.category === 'RTGS' && p.rtgsType === 'Incoming Rtgs');
+    const outgoingRtgs = state.posts.filter((p) => p.category === 'RTGS' && p.rtgsType === 'Outgoing Rtgs');
+    const parseAmt = (val) => {
+      const n = Number(String(val || '').replace(/,/g, '').trim());
+      return Number.isNaN(n) ? 0 : n;
+    };
+    const totalIncomingAmount = incomingRtgs.reduce((acc, p) => acc + parseAmt(p.amount), 0);
+    const totalOutgoingAmount = outgoingRtgs.reduce((acc, p) => acc + parseAmt(p.amount), 0);
+    const announcementsCount = state.posts.filter((p) => p.category === 'Announcements').length;
+    const commitmentsCount = state.posts.filter((p) => p.category === 'Commitments').length;
+    const activeUsersCount = state.users.filter((u) => u.active !== false).length;
+    const openTopicsCount = state.topics.filter((t) => t.isOpen).length;
+    return {
+      totalPosts,
+      activePosts,
+      expiredCount: expiredPosts.length,
+      expiredPosts,
+      incomingCount: incomingRtgs.length,
+      outgoingCount: outgoingRtgs.length,
+      totalIncomingAmount,
+      totalOutgoingAmount,
+      announcementsCount,
+      commitmentsCount,
+      activeUsersCount,
+      openTopicsCount,
+    };
+  }, [state.posts, state.users, state.topics]);
+
+  const tracedExpiredPosts = useMemo(() => {
+    const q = dashSearch.trim().toLowerCase();
+    return dashboardMetrics.expiredPosts.filter((p) => {
+      if (dashFilter !== 'all' && p.category !== dashFilter) return false;
+      if (!q) return true;
+      const hay = [
+        p.category,
+        p.rtgsType,
+        p.bankName,
+        p.amount,
+        p.content,
+        p.authorUsername,
+        p.authorSnapshot?.fullName,
+        p.authorSnapshot?.branchName,
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      return hay.includes(q);
+    });
+  }, [dashboardMetrics.expiredPosts, dashFilter, dashSearch]);
+
   const visiblePoolPosts = useMemo(() => {
     return state.posts.filter((p) => {
-      if (p.category !== 'RTGS') return true;
       const expired = isPostExpired(p);
       if (!expired) return true;
       return isSuperAdmin;
@@ -931,7 +1052,7 @@ export default function App() {
   }, [state.posts, isSuperAdmin]);
 
   const expiredRtgsCount = useMemo(
-    () => state.posts.filter((p) => p.category === 'RTGS' && isPostExpired(p)).length,
+    () => state.posts.filter((p) => isPostExpired(p)).length,
     [state.posts]
   );
 
@@ -961,6 +1082,14 @@ export default function App() {
   const isRtgsActive = whatCategory === 'RTGS';
   const showBankFields = isRtgsActive && (rtgsType === 'Incoming Rtgs' || rtgsType === 'Outgoing Rtgs');
   const bankLabelPrefix = bankDirection === 'To Bank' ? 'To' : 'From';
+
+  const userByUsername = useMemo(() => {
+    const map = new Map();
+    for (const u of state.users || []) {
+      map.set((u.username || '').toLowerCase(), u);
+    }
+    return map;
+  }, [state.users]);
 
   function renderPostCard(post) {
     const isRtgsPost = post.category === 'RTGS' && post.rtgsType;
@@ -1035,14 +1164,14 @@ export default function App() {
           <div className="text-[11px] text-slate-500 flex items-center justify-between pt-0.5">
             <span>
               {isPostExpired(post)
-                ? `Expired at ${formatExpiryLabel(post.expiresAt)} (visible to hussienh only)`
+                ? `Expired at ${formatExpiryLabel(post.expiresAt)} (traced by hussienh)`
                 : `Expires at ${formatExpiryLabel(post.expiresAt)}`}
             </span>
           </div>
         )}
 
         {DISCUSSION_CATEGORIES.has(post.category) && (
-          <div className="pt-2.5 border-t border-slate-100 space-y-2.5">
+          <div className="pt-3 border-t border-slate-100 space-y-2.5">
             <div className="flex items-center gap-1.5 flex-wrap">
               {REACTION_EMOJIS.map((emoji) => {
                 const users = Array.isArray(post.reactions?.[emoji]) ? post.reactions[emoji] : [];
@@ -1052,31 +1181,62 @@ export default function App() {
                     key={emoji}
                     type="button"
                     onClick={() => handleToggleReaction(post.id, emoji)}
-                    className={`px-2.5 py-1 rounded-full text-xs border transition ${
+                    className={`px-2.5 py-1 rounded-full text-xs tracking-normal border transition ${
                       reacted
                         ? 'bg-brandNavy/10 border-brandNavy text-brandNavy font-semibold'
                         : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
                     }`}
                   >
-                    {emoji} {users.length > 0 ? users.length : ''}
+                    {emoji} {isSuperAdmin && users.length > 0 ? users.length : ''}
                   </button>
                 );
               })}
             </div>
 
+            {isSuperAdmin && post.reactions && Object.keys(post.reactions).length > 0 && (
+              <div className="rounded-xl bg-slate-50 border border-slate-200/80 px-3 py-2 text-xs text-slate-700 space-y-1">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-brandNavy">
+                  Reactions Audit (hussienh only)
+                </p>
+                {Object.entries(post.reactions).map(([emoji, usernames]) => {
+                  if (!Array.isArray(usernames) || usernames.length === 0) return null;
+                  const labels = usernames.map((uname) => {
+                    const u = userByUsername.get(String(uname).toLowerCase());
+                    return u ? `${u.fullName} (@${u.username})` : `@${uname}`;
+                  });
+                  return (
+                    <p key={emoji} className="leading-relaxed">
+                      <span className="font-semibold">{emoji}:</span> {labels.join(', ')}
+                    </p>
+                  );
+                })}
+              </div>
+            )}
+
             {Array.isArray(post.replies) && post.replies.length > 0 && (
-              <div className="space-y-1.5 pl-2.5 border-l-2 border-brandOrange/40">
-                {post.replies.map((r) => (
-                  <div key={r.id} className="rounded-xl bg-slate-50 px-2.5 py-1.5 text-xs">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-brandNavy">
-                        {r.authorName || r.authorUsername}
-                      </span>
-                      <span className="text-[10px] text-slate-400">{r.createdAt}</span>
+              <div className="space-y-1.5 pl-2.5 border-l-2 border-brandOrange/50">
+                {post.replies.map((r) => {
+                  const u = userByUsername.get(String(r.authorUsername || '').toLowerCase());
+                  const displayName = isSuperAdmin
+                    ? `${r.authorName || r.authorUsername}${r.authorUsername ? ` (@${r.authorUsername})` : ''}`
+                    : (r.authorName || 'Branch Member');
+                  return (
+                    <div key={r.id} className="rounded-xl bg-slate-50 px-3 py-2 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-brandNavy">
+                          {displayName}
+                          {isSuperAdmin && (r.branchName || u?.branchName) ? (
+                            <span className="font-normal text-slate-500">
+                              {' '}· {r.branchName || u?.branchName}
+                            </span>
+                          ) : null}
+                        </span>
+                        <span className="text-[11px] text-slate-400">{r.createdAt}</span>
+                      </div>
+                      <p className="text-slate-700 mt-0.5 whitespace-pre-wrap leading-relaxed">{r.text}</p>
                     </div>
-                    <p className="text-slate-700 mt-0.5 whitespace-pre-wrap">{r.text}</p>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
 
@@ -1088,15 +1248,33 @@ export default function App() {
                   setReplyDrafts((prev) => ({ ...prev, [post.id]: e.target.value }))
                 }
                 placeholder={`Reply to ${post.category.toLowerCase()}...`}
-                className="flex-1 rounded-xl border border-slate-200 px-3 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-brandNavy"
+                className="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-brandNavy"
               />
               <button
                 type="submit"
-                className="px-3 py-1.5 rounded-xl bg-brandNavy text-white text-xs font-semibold shrink-0"
+                className="px-3.5 py-2 rounded-xl bg-brandNavy text-white text-xs font-semibold shrink-0"
               >
                 Reply
               </button>
             </form>
+          </div>
+        )}
+
+        {isSuperAdmin && (
+          <div className="rounded-xl bg-blue-50/60 border border-blue-100 px-3 py-2 text-xs text-slate-700">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-brandNavy mb-0.5">
+              Seen By ({Array.isArray(post.seenBy) ? post.seenBy.length : 0}) · hussienh only
+            </p>
+            <p className="leading-relaxed">
+              {Array.isArray(post.seenBy) && post.seenBy.length > 0
+                ? post.seenBy
+                    .map((uname) => {
+                      const u = userByUsername.get(String(uname).toLowerCase());
+                      return u ? `${u.fullName} (@${u.username})` : `@${uname}`;
+                    })
+                    .join(', ')
+                : 'No views recorded yet.'}
+            </p>
           </div>
         )}
 
@@ -1124,26 +1302,33 @@ export default function App() {
 
   if (!currentUser) {
     return (
-      <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4">
-        <div className="w-full max-w-sm bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden">
-          <div className="bg-brandNavy text-white px-5 py-5">
-            <div className="flex items-center gap-2">
-              <Lock className="w-5 h-5 text-orange-300" />
-              <h1 className="text-lg font-bold tracking-tight">BranchFeed Sign In</h1>
+      <div className="min-h-[100dvh] w-full bg-slate-100 flex flex-col justify-center items-center px-4 py-6">
+        <div className="w-full max-w-md bg-white rounded-3xl shadow-xl border border-slate-200 overflow-hidden">
+          <div className="bg-gradient-to-r from-[#1C245C] via-[#232d73] to-[#F37E22] text-white px-5 py-6 space-y-3">
+            <div className="flex items-center gap-3">
+              <AwashBrandBadge className="h-10 w-auto max-w-[136px]" />
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <Lock className="w-4 h-4 text-orange-200 shrink-0" />
+                  <h1 className="text-lg font-bold tracking-tight leading-snug truncate">
+                    Branch Communications
+                  </h1>
+                </div>
+                <p className="text-xs text-blue-50/95 mt-0.5 leading-snug">
+                  Sign in with the username and password assigned by Super Admin.
+                </p>
+              </div>
             </div>
-            <p className="text-xs text-blue-100 mt-1">
-              Sign in with the username and password assigned by Super Admin.
-            </p>
           </div>
 
-          <form onSubmit={handleLogin} className="p-5 space-y-3.5">
+          <form onSubmit={handleLogin} className="p-5 sm:p-6 space-y-4">
             {loginError && (
-              <div className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs text-rose-700 font-medium">
+              <div className="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs text-rose-700 font-medium">
                 {loginError}
               </div>
             )}
 
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <label className="block text-xs font-semibold text-slate-700">Username</label>
               <input
                 type="text"
@@ -1151,11 +1336,11 @@ export default function App() {
                 value={loginUsername}
                 onChange={(e) => setLoginUsername(e.target.value)}
                 placeholder="Enter username"
-                className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brandNavy"
+                className="w-full rounded-xl border border-slate-300 px-3.5 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-brandNavy"
               />
             </div>
 
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <label className="block text-xs font-semibold text-slate-700">Password</label>
               <input
                 type="password"
@@ -1163,13 +1348,13 @@ export default function App() {
                 value={loginPassword}
                 onChange={(e) => setLoginPassword(e.target.value)}
                 placeholder="Enter password"
-                className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brandNavy"
+                className="w-full rounded-xl border border-slate-300 px-3.5 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-brandNavy"
               />
             </div>
 
             <button
               type="submit"
-              className="w-full py-3 rounded-xl bg-brandOrange text-white font-semibold text-sm shadow hover:opacity-95 transition"
+              className="w-full py-3.5 rounded-xl bg-brandOrange text-white font-semibold text-sm shadow hover:opacity-95 active:scale-[0.99] transition"
             >
               Sign In
             </button>
@@ -1229,7 +1414,7 @@ export default function App() {
             <>
               {isSuperAdmin && expiredRtgsCount > 0 && (
                 <div className="flex items-center justify-between rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900">
-                  <span>Expired RTGS archive ({expiredRtgsCount})</span>
+                  <span>Expired items trace archive ({expiredRtgsCount})</span>
                   <button
                     type="button"
                     onClick={() => setShowExpiredOnly((v) => !v)}
@@ -1420,25 +1605,7 @@ export default function App() {
                             />
                           </div>
 
-                          <div className="space-y-1.5">
-                            <label className="block text-xs font-semibold text-slate-700">
-                              Expire Time
-                            </label>
-                            <select
-                              value={expiryMinutes}
-                              onChange={(e) => setExpiryMinutes(Number(e.target.value))}
-                              className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brandNavy"
-                            >
-                              {EXPIRY_OPTIONS.map((opt) => (
-                                <option key={opt.minutes} value={opt.minutes}>
-                                  {opt.label}
-                                </option>
-                              ))}
-                            </select>
-                            <p className="text-[11px] text-slate-500">
-                              After expiry, this RTGS disappears for standard users and remains visible only to hussienh.
-                            </p>
-                          </div>
+
 
                           <div className="rounded-xl bg-white border border-slate-200 p-3 flex items-start justify-between gap-3 text-xs text-slate-700">
                             <div className="space-y-0.5 min-w-0">
@@ -1492,6 +1659,46 @@ export default function App() {
                       }
                       className="w-full rounded-xl border border-slate-300 p-3 text-sm focus:outline-none focus:ring-2 focus:ring-brandNavy"
                     />
+                  </div>
+
+                  <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3.5 space-y-2.5">
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Expire Time (All Posts)
+                    </label>
+                    <select
+                      value={expiryMinutes}
+                      onChange={(e) => setExpiryMinutes(Number(e.target.value))}
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brandNavy"
+                    >
+                      {EXPIRY_OPTIONS.map((opt) => (
+                        <option key={opt.minutes} value={opt.minutes}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                    {Number(expiryMinutes) === -1 && (
+                      <div className="grid grid-cols-2 gap-2 pt-1">
+                        <input
+                          type="number"
+                          min="1"
+                          value={customExpiryValue}
+                          onChange={(e) => setCustomExpiryValue(e.target.value)}
+                          placeholder="Duration"
+                          className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+                        />
+                        <select
+                          value={customExpiryUnit}
+                          onChange={(e) => setCustomExpiryUnit(e.target.value)}
+                          className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+                        >
+                          <option value="minutes">Minutes</option>
+                          <option value="hours">Hours</option>
+                        </select>
+                      </div>
+                    )}
+                    <p className="text-[11px] text-slate-500">
+                      After expiry, RTGS, Announcements, Commitments, and other items are hidden from standard users and remain traceable by hussienh.
+                    </p>
                   </div>
 
                   <button
@@ -1768,6 +1975,140 @@ export default function App() {
             </div>
           )}
 
+          {tab === 'dashboard' && (
+            <div className="space-y-4">
+              {!isSuperAdmin ? (
+                <div className="rounded-2xl bg-amber-50 border border-amber-200 p-4 text-sm text-amber-900">
+                  <div className="flex items-center gap-2 font-semibold mb-1">
+                    <Shield className="w-4 h-4" /> Super Admin Dashboard
+                  </div>
+                  <p className="text-xs">
+                    The executive command dashboard and expired-item trace log are restricted to <strong>hussienh</strong>.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <div className="rounded-2xl bg-gradient-to-r from-[#1C245C] to-[#2c3b8e] text-white p-4 space-y-1 shadow">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] uppercase tracking-wider text-orange-200 font-bold">
+                        Command Center
+                      </span>
+                      <span className="text-[11px] px-2 py-0.5 rounded-full bg-white/15">
+                        hussienh
+                      </span>
+                    </div>
+                    <h2 className="text-base font-bold">Branch Communications Dashboard</h2>
+                    <p className="text-xs text-blue-100">
+                      Real-time RTGS volume, permanent user roster, category controls, and expired-item trace.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3">
+                      <p className="text-[11px] font-semibold text-emerald-700">Incoming RTGS</p>
+                      <p className="text-lg font-extrabold text-emerald-900 mt-0.5">
+                        {dashboardMetrics.totalIncomingAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      </p>
+                      <p className="text-[11px] text-emerald-700">{dashboardMetrics.incomingCount} entries</p>
+                    </div>
+                    <div className="rounded-2xl border border-rose-200 bg-rose-50/70 p-3">
+                      <p className="text-[11px] font-semibold text-rose-700">Outgoing RTGS</p>
+                      <p className="text-lg font-extrabold text-rose-900 mt-0.5">
+                        {dashboardMetrics.totalOutgoingAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      </p>
+                      <p className="text-[11px] text-rose-700">{dashboardMetrics.outgoingCount} entries</p>
+                    </div>
+                    <div className="rounded-2xl border border-slate-200 bg-white p-3">
+                      <p className="text-[11px] font-semibold text-slate-500">Announcements & Commitments</p>
+                      <p className="text-lg font-extrabold text-slate-900 mt-0.5">
+                        {dashboardMetrics.announcementsCount + dashboardMetrics.commitmentsCount}
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        {dashboardMetrics.announcementsCount} ann · {dashboardMetrics.commitmentsCount} com
+                      </p>
+                    </div>
+                    <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-3">
+                      <p className="text-[11px] font-semibold text-amber-800">Expired / Traced Items</p>
+                      <p className="text-lg font-extrabold text-amber-950 mt-0.5">
+                        {dashboardMetrics.expiredCount}
+                      </p>
+                      <p className="text-[11px] text-amber-700">
+                        {dashboardMetrics.activeUsersCount} users · {dashboardMetrics.openTopicsCount} open cats
+                      </p>
+                    </div>
+                  </div>
+
+                  <section className="rounded-2xl border border-slate-200 bg-white p-3.5 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-sm font-bold text-slate-900">Quick Category Controls</h3>
+                      <button
+                        type="button"
+                        onClick={() => setTab('admin')}
+                        className="text-xs font-semibold text-brandNavy underline"
+                      >
+                        Manage Users
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {state.topics.map((t) => (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => toggleTopicOpen(t.id)}
+                          className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition ${
+                            t.isOpen
+                              ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                              : 'bg-slate-100 border-slate-300 text-slate-600'
+                          }`}
+                        >
+                          {t.title}: {t.isOpen ? 'Open' : 'Closed'}
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+
+                  <section className="rounded-2xl border border-slate-200 bg-white p-3.5 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-sm font-bold text-slate-900">
+                        Expired Items Trace Log ({tracedExpiredPosts.length})
+                      </h3>
+                    </div>
+                    <input
+                      type="text"
+                      value={dashSearch}
+                      onChange={(e) => setDashSearch(e.target.value)}
+                      placeholder="Trace by bank, amount, user, branch, or note..."
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                    />
+                    <div className="flex gap-1.5 overflow-x-auto pb-1">
+                      {['all', ...allCategoryNames].map((cat) => (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => setDashFilter(cat)}
+                          className={`shrink-0 px-2.5 py-1 rounded-full text-[11px] font-semibold ${
+                            dashFilter === cat
+                              ? 'bg-brandNavy text-white'
+                              : 'bg-slate-100 text-slate-700'
+                          }`}
+                        >
+                          {cat === 'all' ? 'All Expired' : cat}
+                        </button>
+                      ))}
+                    </div>
+                    {tracedExpiredPosts.length === 0 ? (
+                      <p className="text-xs text-slate-500 py-4 text-center">
+                        No expired items match this trace filter.
+                      </p>
+                    ) : (
+                      <div className="space-y-2">{tracedExpiredPosts.map(renderPostCard)}</div>
+                    )}
+                  </section>
+                </>
+              )}
+            </div>
+          )}
+
           {tab === 'profile' && (
             <div className="space-y-4">
               <form onSubmit={handleSaveProfile} className="rounded-2xl border border-slate-200 p-4 space-y-3">
@@ -1844,7 +2185,17 @@ export default function App() {
         </main>
 
         {/* Bottom Navigation */}
-        <nav className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md bg-white border-t border-slate-200 px-1 py-2 grid grid-cols-6 gap-0.5 z-30">
+        <nav className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md bg-white border-t border-slate-200 px-1 py-2 grid grid-cols-7 gap-0.5 z-30">
+          <button
+            type="button"
+            onClick={() => setTab('dashboard')}
+            className={`flex flex-col items-center py-1 rounded-xl text-[9px] font-semibold ${
+              tab === 'dashboard' ? 'text-brandOrange bg-orange-50' : 'text-slate-500'
+            }`}
+          >
+            <CheckCircle2 className="w-4 h-4 mb-0.5" />
+            Dash
+          </button>
           <button
             type="button"
             onClick={() => setTab('feed')}
