@@ -9,6 +9,28 @@ export async function generateAnnouncementFromIdea({ idea, branchName, managerNa
     throw new Error('Please write an idea for the announcement first.');
   }
 
+  // 1. Try Cloudflare Worker secret-backed endpoint first
+  try {
+    const workerRes = await fetch('/api/generate-announcement', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        idea: cleanIdea,
+        branchName: branchName || '',
+        managerName: managerName || '',
+      }),
+    });
+    if (workerRes.ok) {
+      const data = await workerRes.json();
+      if (data?.text) {
+        return { text: String(data.text).trim(), source: data.source || 'gemini' };
+      }
+    }
+  } catch {
+    // Fall through to client key or local draft
+  }
+
+  // 2. Optional direct client key fallback (if configured at build time)
   if (GEMINI_API_KEY) {
     try {
       const prompt = [
@@ -47,7 +69,7 @@ export async function generateAnnouncementFromIdea({ idea, branchName, managerNa
         }
       }
     } catch {
-      // Fall through to local structured polish if network/key fails
+      // Fall through to local structured polish
     }
   }
 
