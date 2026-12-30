@@ -1,13 +1,19 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "branch-communications",
+  "name": "branch-communication",
   "main": "worker.js",
   "compatibility_date": "2025-05-01",
   "assets": {
     "directory": "./dist",
-    "binding": "ASSETS"
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application"
   },
   "observability": {
-    "enabled": true
+    "enabled": true,
+    "head_sampling_rate": 1
+  },
+  "vars": {
+    "APP_NAME": "Branch Communications",
+    "PROVIDER_PRIORITY": "gemini,pollinations,local"
   }
 }

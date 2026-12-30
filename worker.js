@@ -1,7 +1,13 @@
-const MODELS = [
+const GEMINI_MODELS = [
   'gemini-2.5-flash',
   'gemini-2.5-flash-lite',
   'gemini-2.0-flash',
+];
+
+const POLLINATIONS_MODELS = [
+  'openai',
+  'openai-fast',
+  'gemini',
 ];
 
 function jsonResponse(data, status = 200) {
@@ -43,21 +49,104 @@ function buildPrompt(body, idea) {
     .join('\n');
 }
 
+async function callGemini(apiKey, prompt) {
+  const errors = [];
+  for (const model of GEMINI_MODELS) {
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
+          apiKey
+        )}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+          }),
+        }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        const rawText =
+          data?.candidates?.[0]?.content?.parts
+            ?.map((p) => p?.text || '')
+            .join('') || '';
+        const text = stripMarkdownFences(rawText);
+        if (text) return { ok: true, text, provider: 'gemini', model };
+        errors.push(`${model}: empty response`);
+      } else {
+        const errText = await res.text().catch(() => '');
+        errors.push(`${model} (${res.status}): ${errText.slice(0, 160)}`);
+      }
+    } catch (err) {
+      errors.push(`${model}: ${String(err?.message || err)}`);
+    }
+  }
+  return { ok: false, error: errors.join(' | ') };
+}
+
+async function callPollinations(apiKey, prompt) {
+  const errors = [];
+  const headers = {
+    'Content-Type': 'application/json',
+    ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+  };
+
+  for (const model of POLLINATIONS_MODELS) {
+    try {
+      const res = await fetch('https://gen.pollinations.ai/v1/chat/completions', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          model,
+          messages: [
+            {
+              role: 'system',
+              content:
+                'You are an executive banking communications writer for Awash Bank. Output clean plain text only without markdown fences.',
+            },
+            { role: 'user', content: prompt },
+          ],
+          temperature: 0.35,
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const rawText = data?.choices?.[0]?.message?.content || '';
+        const text = stripMarkdownFences(rawText);
+        if (text) return { ok: true, text, provider: 'pollinations', model };
+        errors.push(`${model}: empty response`);
+      } else {
+        const errText = await res.text().catch(() => '');
+        errors.push(`${model} (${res.status}): ${errText.slice(0, 160)}`);
+      }
+    } catch (err) {
+      errors.push(`${model}: ${String(err?.message || err)}`);
+    }
+  }
+  return { ok: false, error: errors.join(' | ') };
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    const apiKey = (env.GEMINI_API_KEY || env.GOOGLE_API_KEY || '').trim();
+    const geminiKey = String(env.GEMINI_API_KEY || env.GOOGLE_API_KEY || '').trim();
+    const pollinationsKey = String(env.POLLINATIONS_API_KEY || '').trim();
 
     if (url.pathname === '/api/ai-status' && request.method === 'GET') {
       return jsonResponse({
         ok: true,
-        hasGeminiKey: Boolean(apiKey),
-        keySource: env.GEMINI_API_KEY
+        hasGeminiKey: Boolean(geminiKey),
+        geminiKeySource: env.GEMINI_API_KEY
           ? 'GEMINI_API_KEY'
           : env.GOOGLE_API_KEY
           ? 'GOOGLE_API_KEY'
           : 'none',
-        models: MODELS,
+        hasPollinationsKey: Boolean(pollinationsKey),
+        pollinationsKeySource: pollinationsKey ? 'POLLINATIONS_API_KEY' : 'none',
+        providers: ['gemini', 'pollinations', 'local'],
+        geminiModels: GEMINI_MODELS,
+        pollinationsModels: POLLINATIONS_MODELS,
       });
     }
 
@@ -65,58 +154,61 @@ export default {
       try {
         const body = await request.json().catch(() => ({}));
         const idea = String(body?.idea || '').trim();
-
         if (!idea) {
           return jsonResponse({ error: 'Idea is required' }, 400);
         }
 
-        if (!apiKey) {
-          return jsonResponse(
-            {
-              error:
-                'Worker is running without GEMINI_API_KEY in env. Check Cloudflare Worker Settings -> Variables and secrets (and Version/Environment bindings).',
-            },
-            500
-          );
-        }
-
         const prompt = buildPrompt(body, idea);
+        const preferred = String(body?.preferredProvider || 'auto').toLowerCase();
         const errors = [];
 
-        for (const model of MODELS) {
-          const geminiRes = await fetch(
-            `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
-              apiKey
-            )}`,
-            {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                contents: [{ parts: [{ text: prompt }] }],
-              }),
-            }
-          );
+        const runGemini = async () => {
+          if (!geminiKey) {
+            errors.push('gemini: missing GEMINI_API_KEY in env');
+            return null;
+          }
+          const out = await callGemini(geminiKey, prompt);
+          if (out.ok) return out;
+          errors.push(`gemini: ${out.error}`);
+          return null;
+        };
 
-          if (geminiRes.ok) {
-            const data = await geminiRes.json();
-            const rawText =
-              data?.candidates?.[0]?.content?.parts
-                ?.map((p) => p?.text || '')
-                .join('') || '';
-            const text = stripMarkdownFences(rawText);
+        const runPollinations = async () => {
+          if (!pollinationsKey) {
+            errors.push('pollinations: missing POLLINATIONS_API_KEY in env');
+            return null;
+          }
+          const out = await callPollinations(pollinationsKey, prompt);
+          if (out.ok) return out;
+          errors.push(`pollinations: ${out.error}`);
+          return null;
+        };
 
-            if (text) {
-              return jsonResponse({ text, source: 'gemini', model }, 200);
-            }
-            errors.push(`${model}: empty response`);
-          } else {
-            const errText = await geminiRes.text().catch(() => '');
-            errors.push(`${model} (${geminiRes.status}): ${errText.slice(0, 180)}`);
+        const order =
+          preferred === 'pollinations'
+            ? [runPollinations, runGemini]
+            : [runGemini, runPollinations];
+
+        for (const fn of order) {
+          const result = await fn();
+          if (result) {
+            return jsonResponse(
+              {
+                text: result.text,
+                source: result.provider,
+                model: result.model,
+              },
+              200
+            );
           }
         }
 
         return jsonResponse(
-          { error: `Gemini API failed across models: ${errors.join(' | ')}` },
+          {
+            error: `AI providers failed: ${errors.join(' || ')}`,
+            hasGeminiKey: Boolean(geminiKey),
+            hasPollinationsKey: Boolean(pollinationsKey),
+          },
           502
         );
       } catch (err) {

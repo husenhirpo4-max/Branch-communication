@@ -1,11 +1,11 @@
 /** @type {import('tailwindcss').Config} */
 export default {
-  content: ['./index.html', './src/**/*.{js,jsx,ts,tsx}'],
+  content: ['./index.html', './src/**/*.{js,jsx}'],
   theme: {
     extend: {
       colors: {
-        brandNavy: '#1C245C',
-        brandOrange: '#F37E22',
+        awashNavy: '#26399A',
+        awashOrange: '#E65100',
       },
     },
   },
