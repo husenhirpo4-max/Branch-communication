@@ -9,18 +9,22 @@ import {
   UserCheck,
 } from 'lucide-react';
 
-const TABS = [
+const ALL_TABS = [
   { id: 'dash', label: 'Dash', icon: LayoutDashboard, superOnly: true },
   { id: 'feed', label: 'Feed', icon: Megaphone },
   { id: 'incoming', label: 'Incoming Rtgs', icon: ArrowDownLeft },
   { id: 'outgoing', label: 'Outgoing Rtgs', icon: ArrowUpRight },
   { id: 'post', label: 'Posts', icon: PlusSquare },
-  { id: 'admin', label: 'Admin', icon: Shield },
+  { id: 'admin', label: 'Admin', icon: Shield, superOnly: true },
   { id: 'profile', label: 'Profile', icon: UserCheck },
 ];
 
 export default function BottomNav({ activeTab, onSelect, isSuperAdmin }) {
-  const items = TABS.filter((t) => !t.superOnly || isSuperAdmin);
+  const items = isSuperAdmin
+    ? ALL_TABS
+    : ALL_TABS.filter((t) =>
+        ['feed', 'incoming', 'outgoing', 'post', 'profile'].includes(t.id)
+      );
 
   return (
     <nav className="fixed bottom-0 inset-x-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur safe-bottom">

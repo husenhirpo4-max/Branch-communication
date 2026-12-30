@@ -1,9 +1,10 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { ETHIOPIAN_BANKS, getBankByName } from '../data/banks.js';
 
 export function formatMoneyInput(amount) {
-  const num = Number(String(amount ?? '').replace(/,/g, ''));
-  if (!Number.isFinite(num)) return '0.00';
+  const cleaned = String(amount ?? '').replace(/,/g, '').trim();
+  const num = Number(cleaned);
+  if (!cleaned || !Number.isFinite(num)) return '0.00';
   return num.toLocaleString('en-US', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
@@ -27,8 +28,8 @@ export function buildRtgsPostText({
     userProfile?.phone ||
     '0911223344';
   const manager =
-    userProfile?.manager ||
     userProfile?.fullName ||
+    userProfile?.manager ||
     userProfile?.name ||
     'Hussien Hirpo Boke';
 
@@ -50,11 +51,27 @@ export default function RtgsComposer({
   onChangeAmount,
   userProfile,
 }) {
+  const [logoFallbackIdx, setLogoFallbackIdx] = useState(0);
   const isIncoming = rtgsSubtype === 'Incoming Rtgs';
   const bankObj = useMemo(
     () => getBankByName(selectedBank) || ETHIOPIAN_BANKS[0],
     [selectedBank]
   );
+
+  const logoCandidates = useMemo(() => {
+    const base = bankObj.logo.split('/').pop() || '';
+    const candidates = [
+      `/banks/${base}`,
+      `/public/banks/${base}`,
+      `banks/${base}`,
+    ];
+    if (base === 'cbe.png') candidates.push('/banks/CBE.png');
+    if (base === 'coop.png') candidates.push('/banks/COOP.png');
+    return candidates;
+  }, [bankObj.logo]);
+
+  const activeLogoSrc =
+    logoCandidates[Math.min(logoFallbackIdx, logoCandidates.length - 1)];
 
   const previewText = useMemo(
     () =>
@@ -71,7 +88,7 @@ export default function RtgsComposer({
     <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
       <div>
         <label className="block text-xs font-semibold text-slate-700 mb-1">
-          RTGS Type
+          RTGS Direction
         </label>
         <select
           value={rtgsSubtype}
@@ -90,17 +107,28 @@ export default function RtgsComposer({
         <div className="flex items-center gap-2.5">
           <div className="flex h-11 w-14 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-transparent p-1">
             <img
-              src={bankObj.logo}
+              src={activeLogoSrc}
               alt={bankObj.name}
               className="h-full w-full object-contain bg-transparent"
-              onError={(e) => {
-                e.currentTarget.style.display = 'none';
+              onError={() => {
+                if (logoFallbackIdx < logoCandidates.length - 1) {
+                  setLogoFallbackIdx((i) => i + 1);
+                } else {
+                  setLogoFallbackIdx(logoCandidates.length);
+                }
+              }}
+              style={{
+                display:
+                  logoFallbackIdx >= logoCandidates.length ? 'none' : 'block',
               }}
             />
           </div>
           <select
             value={bankObj.name}
-            onChange={(e) => onChangeBank(e.target.value)}
+            onChange={(e) => {
+              setLogoFallbackIdx(0);
+              onChangeBank(e.target.value);
+            }}
             className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm"
           >
             {ETHIOPIAN_BANKS.map((b) => (
@@ -117,12 +145,19 @@ export default function RtgsComposer({
           Amount (ETB)
         </label>
         <input
-          type="number"
-          step="0.01"
-          min="0"
+          type="text"
+          inputMode="decimal"
           value={amount}
-          onChange={(e) => onChangeAmount(e.target.value)}
-          placeholder="1000000.00"
+          onChange={(e) => {
+            const raw = e.target.value.replace(/[^0-9.,]/g, '');
+            onChangeAmount(raw);
+          }}
+          onBlur={() => {
+            if (amount !== '') {
+              onChangeAmount(formatMoneyInput(amount));
+            }
+          }}
+          placeholder="1,000.00"
           className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
         />
       </div>
