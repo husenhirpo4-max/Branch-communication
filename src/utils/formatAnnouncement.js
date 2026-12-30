@@ -37,14 +37,39 @@ function buildAiPrompt(subject = '', optionalNote = '') {
 
   return [
     'You are an executive communications writer for Awash Bank.',
-    'Treat the SUBJECT below as the primary prompt. Write a polished, grammatically flawless, conceptual, and context-appropriate announcement.',
-    'If Optional Context is provided and adds concrete details (dates, times, targets, locations, or instructions) that fit the Subject, weave them in naturally. If it is empty or conflicts with the Subject, ignore it.',
-    'Formatting rules:',
-    '- Return ONLY the final message text (no markdown fences, no labels, no explanations).',
-    '- Adapt the greeting, body depth, and closing to the actual intent of the Subject (celebratory for holidays/welcomes, action-oriented for campaigns/meetings, formal for directives).',
-    '- Keep paragraphs clean and separated by blank lines.',
+    'Treat the SUBJECT line as the primary prompt. Write a natural, warm, grammatically flawless message that captures the exact spirit and intent of the Subject.',
+    'If Optional Context has concrete details (time, date, venue, agenda, or targets) that fit the Subject, weave them in smoothly. If empty or unrelated, ignore it.',
+    'Rules:',
+    '- Return ONLY the final message text (no markdown fences, no labels, no quotes).',
+    '- Never paste the raw Subject awkwardly into a robotic sentence like "Please be informed regarding [Subject]".',
+    '- Match the greeting, warmth, and closing to the occasion.',
     '',
-    `Subject Prompt: "${cleanSubject || cleanNote}"`,
+    'Example 1 (Welcome to meeting):',
+    'Subject: "Welcome all branch managers to meeting"',
+    'Output:',
+    'Dear All Branch Managers,',
+    '',
+    'You are all warmly welcome to today’s meeting. Your presence, active participation, and valuable contributions are highly appreciated.',
+    '',
+    'Let us have a productive and fruitful discussion focused on our priorities, challenges, and strategies for achieving better results.',
+    '',
+    'Once again, welcome everyone!',
+    '',
+    'Example 2 (Warm welcome):',
+    'Subject: "Welcome all branch managers"',
+    'Output:',
+    'A Warm Welcome to All Branch Managers!',
+    '',
+    'Dear All,',
+    '',
+    'You are all warmly welcome. We are delighted to have you here. Let us continue working together with strong commitment, teamwork, accountability, and a shared vision of achieving outstanding results.',
+    '',
+    'Wishing everyone a productive and successful engagement!',
+    '',
+    'Welcome aboard!',
+    '',
+    'Now generate for:',
+    `Subject: "${cleanSubject || cleanNote}"`,
     `Optional Context: "${cleanSubject ? cleanNote : ''}"`,
   ].join('\n');
 }
@@ -57,13 +82,13 @@ async function generateWithGemini(subject, optionalNote, apiKey) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       contents: [{ parts: [{ text: buildAiPrompt(subject, optionalNote) }] }],
-      generationConfig: { temperature: 0.45 },
+      generationConfig: { temperature: 0.4 },
     }),
   });
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
-    throw new Error(`Gemini ${res.status}: ${errText.slice(0, 140)}`);
+    throw new Error(`Gemini ${res.status}: ${errText.slice(0, 120)}`);
   }
 
   const data = await res.json();
@@ -84,12 +109,12 @@ async function generateWithPollinations(subject, optionalNote, apiKey) {
     headers,
     body: JSON.stringify({
       model: 'openai',
-      temperature: 0.45,
+      temperature: 0.4,
       messages: [
         {
           role: 'system',
           content:
-            'You are an executive communications writer for Awash Bank. Generate a grammatically flawless, conceptual announcement from the Subject prompt. Return only the final message.',
+            'You write warm, executive, grammatically flawless announcements for Awash Bank from the Subject prompt. Return only the final message.',
         },
         { role: 'user', content: buildAiPrompt(subject, optionalNote) },
       ],
@@ -98,7 +123,7 @@ async function generateWithPollinations(subject, optionalNote, apiKey) {
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
-    throw new Error(`Pollinations ${res.status}: ${errText.slice(0, 140)}`);
+    throw new Error(`Pollinations ${res.status}: ${errText.slice(0, 120)}`);
   }
 
   const data = await res.json();
@@ -107,22 +132,68 @@ async function generateWithPollinations(subject, optionalNote, apiKey) {
   return cleaned;
 }
 
-function emergencyFallback(subject = '', optionalNote = '') {
+function fallbackFromSubject(subject = '', optionalNote = '') {
   const primary = normalizeWhitespace(subject || optionalNote);
   if (!primary) return '';
 
   const lower = primary.toLowerCase();
-  const isManagers = /\b(managers?|branch managers?)\b/.test(lower);
-  const greeting = isManagers ? 'Dear All Managers,' : 'Dear All,';
+  const isManagers = /\b(branch managers?|all managers|managers?)\b/.test(lower);
+  const greeting = isManagers ? 'Dear All Branch Managers,' : 'Dear All,';
   const noteLine =
     subject && optionalNote
-      ? ` ${toSentenceCase(stripTrailingPunctuation(optionalNote))}.`
+      ? `\n\n${toSentenceCase(stripTrailingPunctuation(optionalNote))}.`
       : '';
 
+  // Welcome + meeting
+  if (/\b(welcome|onboard)\b/.test(lower) && /\b(meeting|briefing|session|assembly)\b/.test(lower)) {
+    return [
+      greeting,
+      `You are all warmly welcome to today’s meeting. Your presence, active participation, and valuable contributions are highly appreciated.${noteLine}`,
+      'Let us have a productive and fruitful discussion focused on our priorities, challenges, and strategies for achieving better results.',
+      'Once again, welcome everyone!',
+    ].join('\n\n');
+  }
+
+  // General welcome
+  if (/\b(welcome|onboard|onboarding|join|joined)\b/.test(lower)) {
+    const title = isManagers
+      ? 'A Warm Welcome to All Branch Managers!'
+      : `A Warm Welcome to ${toSentenceCase(stripTrailingPunctuation(primary))}!`;
+
+    return [
+      title,
+      'Dear All,',
+      `You are all warmly welcome. We are delighted to have you here. Let us continue working together with strong commitment, teamwork, accountability, and a shared vision of achieving outstanding results.${noteLine}`,
+      'Wishing everyone a productive and successful engagement!',
+      'Welcome aboard!',
+    ].join('\n\n');
+  }
+
+  // New Year / holiday greetings
+  if (/\b(new year|happy new year|eid|christmas|holiday|greetings?)\b/.test(lower)) {
+    const occasion = /eid/i.test(lower)
+      ? 'Eid Mubarak'
+      : /christmas/i.test(lower)
+        ? 'Merry Christmas'
+        : 'Happy New Year';
+    const opener = /\bnew year\b/.test(lower)
+      ? isManagers
+        ? 'Happy New Year, Dear Managers!'
+        : 'Happy New Year, Dear Colleagues!'
+      : `${occasion}, ${greeting.replace(',', '!')}`;
+
+    return [
+      opener,
+      `Wishing you all a prosperous, successful, and rewarding New Year filled with good health, renewed energy, and remarkable achievements.${noteLine}`,
+      'May this new year bring us stronger teamwork, greater commitment, and outstanding performance as we work together toward achieving our organizational goals.',
+      'Wishing you and your families a wonderful New Year!',
+      `${occasion}!`,
+    ].join('\n\n');
+  }
+
   return [
-    `${toSentenceCase(stripTrailingPunctuation(primary))}`,
     greeting,
-    `Please take note of this announcement regarding ${stripTrailingPunctuation(primary)}.${noteLine}`,
+    `We are sharing this update regarding ${stripTrailingPunctuation(primary)}.${noteLine}`,
     isManagers
       ? 'Your leadership, alignment, and commitment are highly appreciated.'
       : 'Your cooperation and support are highly appreciated.',
@@ -133,7 +204,9 @@ function emergencyFallback(subject = '', optionalNote = '') {
 export async function formatAnnouncementMessage(rawInput = '', options = {}) {
   const subject = normalizeWhitespace(options.subject || '');
   const optionalNote = normalizeWhitespace(rawInput);
-  if (!subject && !optionalNote) return '';
+  if (!subject && !optionalNote) {
+    return options.returnMeta ? { text: '', source: 'none', errors: [] } : '';
+  }
 
   const geminiKey =
     options.geminiApiKey ||
@@ -142,31 +215,34 @@ export async function formatAnnouncementMessage(rawInput = '', options = {}) {
     options.pollinationsApiKey ||
     getEnvValue(['VITE_POLLINATIONS_API_KEY', 'POLLINATIONS_API_KEY']);
 
-  const failures = [];
+  const errors = [];
 
   if (geminiKey) {
     try {
-      return await generateWithGemini(subject, optionalNote, geminiKey);
+      const text = await generateWithGemini(subject, optionalNote, geminiKey);
+      return options.returnMeta ? { text, source: 'gemini', errors } : text;
     } catch (err) {
-      failures.push(err?.message || 'Gemini failed');
+      errors.push(err?.message || 'Gemini failed');
     }
   } else {
-    failures.push('Missing VITE_GEMINI_API_KEY');
+    errors.push('Missing VITE_GEMINI_API_KEY');
   }
 
   if (pollinationsKey) {
     try {
-      return await generateWithPollinations(subject, optionalNote, pollinationsKey);
+      const text = await generateWithPollinations(subject, optionalNote, pollinationsKey);
+      return options.returnMeta ? { text, source: 'pollinations', errors } : text;
     } catch (err) {
-      failures.push(err?.message || 'Pollinations failed');
+      errors.push(err?.message || 'Pollinations failed');
     }
   } else {
-    failures.push('Missing VITE_POLLINATIONS_API_KEY');
+    errors.push('Missing VITE_POLLINATIONS_API_KEY');
   }
 
   if (options.throwOnError) {
-    throw new Error(failures.join(' | '));
+    throw new Error(errors.join(' | '));
   }
 
-  return emergencyFallback(subject, optionalNote);
+  const text = fallbackFromSubject(subject, optionalNote);
+  return options.returnMeta ? { text, source: 'fallback', errors } : text;
 }
