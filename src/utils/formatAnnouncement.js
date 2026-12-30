@@ -23,62 +23,6 @@ function getEnvValue(keys = []) {
   return '';
 }
 
-function fallbackFormatAnnouncement(rawInput = '', subject = '') {
-  const raw = normalizeWhitespace(rawInput);
-  const subj = normalizeWhitespace(subject);
-  const combined = `${subj} ${raw}`.toLowerCase();
-  const isManager = /\b(branch managers?|all managers|managers)\b/.test(combined);
-  const greeting = isManager ? 'Dear All Managers,' : 'Dear All,';
-
-  if (!raw && !subj) return '';
-
-  if (/\b(campaign|mobilization|target|targets|drive)\b/.test(combined)) {
-    const timeframe = /\bnext month\b/.test(combined)
-      ? 'upcoming month’s campaign'
-      : 'upcoming campaign';
-
-    return [
-      greeting,
-      `Please be prepared for the ${timeframe}. Ensure that ${
-        isManager ? 'your respective teams' : 'all concerned staff members'
-      } are well organized, adequately prepared, and ready to actively participate in achieving our campaign targets.`,
-      'Let us start strong, work together, and deliver outstanding results.',
-      isManager
-        ? 'Your commitment and leadership are highly expected.'
-        : 'Your cooperation and support are highly appreciated.',
-      'Thank you.',
-    ].join('\n\n');
-  }
-
-  if (/\b(meeting|briefing|session|assembly|zoom|teams)\b/.test(combined)) {
-    const timePhrase = /\btomorrow\s+morning\b/i.test(combined)
-      ? 'a meeting tomorrow morning'
-      : /\btomorrow\s+afternoon\b/i.test(combined)
-        ? 'a meeting tomorrow afternoon'
-        : /\btomorrow\b/i.test(combined)
-          ? 'a meeting tomorrow'
-          : 'a meeting';
-
-    return [
-      greeting,
-      `Please be informed that there will be ${timePhrase}. All concerned staff members are expected to attend on time.`,
-      'Your presence and punctuality are highly appreciated.',
-      'Thank you.',
-    ].join('\n\n');
-  }
-
-  const bodyLine = subj && raw
-    ? `Regarding ${stripTrailingPunctuation(subj)}: ${toSentenceCase(stripTrailingPunctuation(raw))}.`
-    : `Please be informed regarding ${toSentenceCase(stripTrailingPunctuation(raw || subj))}.`;
-
-  return [
-    greeting,
-    bodyLine,
-    'Kindly take note and act accordingly. Your cooperation and support are highly appreciated.',
-    'Thank you.',
-  ].join('\n\n');
-}
-
 function cleanModelOutput(text = '') {
   return text
     .replace(/^```[a-z]*\n?/i, '')
@@ -86,18 +30,130 @@ function cleanModelOutput(text = '') {
     .trim();
 }
 
-function buildPrompt(rawInput, subject) {
-  const subjectLine = subject ? `Subject: "${subject}"` : 'Subject: (none provided)';
+function extractSubjectAudience(subject = '') {
+  const lower = subject.toLowerCase();
+
+  if (/\b(branch managers?|all managers|managers?)\b/.test(lower)) {
+    return {
+      isManager: true,
+      greeting: 'Dear All Managers,',
+      newYearGreeting: 'Happy New Year, Dear Managers!',
+      group: 'your respective teams',
+      closing: 'Your commitment and leadership are highly expected.',
+    };
+  }
+
+  if (/\b(supervisors?|team leads?|leads?)\b/.test(lower)) {
+    return {
+      isManager: false,
+      greeting: 'Dear Team Leads,',
+      newYearGreeting: 'Happy New Year, Dear Team Leads!',
+      group: 'your teams',
+      closing: 'Your coordination and support are highly appreciated.',
+    };
+  }
+
+  return {
+    isManager: false,
+    greeting: 'Dear All,',
+    newYearGreeting: 'Happy New Year, Dear Colleagues!',
+    group: 'all concerned staff members',
+    closing: 'Your cooperation and support are highly appreciated.',
+  };
+}
+
+function fallbackFromSubject(subject = '', rawNote = '') {
+  const subj = normalizeWhitespace(subject);
+  const note = normalizeWhitespace(rawNote);
+  const primary = subj || note;
+  if (!primary) return '';
+
+  const aud = extractSubjectAudience(primary);
+  const lower = primary.toLowerCase();
+
+  if (/\b(new year|happy new year|eid|christmas|holiday|greetings?)\b/.test(lower)) {
+    const occasion = /eid/i.test(lower)
+      ? 'Eid Mubarak'
+      : /christmas/i.test(lower)
+        ? 'Merry Christmas'
+        : 'Happy New Year';
+    const opener = /\bnew year\b/.test(lower)
+      ? aud.newYearGreeting
+      : `${occasion}, ${aud.greeting.replace(',', '!')}`;
+
+    return [
+      opener,
+      `Wishing you all a prosperous, successful, and rewarding ${
+        /\bnew year\b/.test(lower) ? 'New Year' : stripTrailingPunctuation(primary)
+      } filled with good health, renewed energy, and remarkable achievements.`,
+      'May this bring us stronger teamwork, greater commitment, and outstanding performance as we work together toward achieving our organizational goals.',
+      'Wishing you and your families all the best!',
+      `${occasion}!`,
+    ].join('\n\n');
+  }
+
+  if (/\b(campaign|mobilization|target|targets|drive)\b/.test(lower)) {
+    const detail = note
+      ? ` Additional details: ${toSentenceCase(stripTrailingPunctuation(note))}.`
+      : '';
+    return [
+      aud.greeting,
+      `Please be prepared for ${toSentenceCase(stripTrailingPunctuation(primary))}. Ensure that ${aud.group} are well organized, adequately prepared, and ready to actively participate in achieving our targets.${detail}`,
+      'Let us start strong, work together, and deliver outstanding results.',
+      aud.closing,
+      'Thank you.',
+    ].join('\n\n');
+  }
+
+  if (/\b(meeting|briefing|session|assembly|zoom|teams)\b/.test(lower)) {
+    const detail = note ? ` ${toSentenceCase(stripTrailingPunctuation(note))}.` : '';
+    return [
+      aud.greeting,
+      `Please be informed regarding ${stripTrailingPunctuation(primary)}. All concerned staff members are expected to attend on time.${detail}`,
+      'Your presence and punctuality are highly appreciated.',
+      'Thank you.',
+    ].join('\n\n');
+  }
+
+  const extra = note ? ` ${toSentenceCase(stripTrailingPunctuation(note))}.` : '';
   return [
-    'You are writing an official internal announcement for Awash Bank.',
-    'Convert the short note and subject into a polished, executive, grammatically flawless announcement.',
-    'Rules:',
-    '- Return ONLY the final announcement text (no markdown fences, no explanations, no extra labels).',
-    '- Start with an appropriate greeting (e.g., "Dear All Managers," or "Dear All,").',
-    '- Keep paragraphs concise and well-spaced.',
-    '- End with an appropriate expectation line and "Thank you.".',
-    subjectLine,
-    `Short note: "${rawInput}"`,
+    aud.greeting,
+    `Please take note of the following regarding ${stripTrailingPunctuation(primary)}.${extra}`,
+    aud.closing,
+    'Thank you.',
+  ].join('\n\n');
+}
+
+function buildSubjectDrivenPrompt(rawInput, subject) {
+  const cleanSubject = normalizeWhitespace(subject);
+  const cleanNote = normalizeWhitespace(rawInput);
+
+  return [
+    'You are an executive communications writer for Awash Bank.',
+    'PRIMARY RULE: Base the entire message strictly on the SUBJECT line. Treat it as the source of truth for the audience, occasion, topic, and intent.',
+    'OPTIONAL CONTEXT RULE: Only incorporate the Short Note if it adds concrete details (like a time, date, or amount) that do not contradict the Subject. If the Short Note is empty or conflicts with the Subject, ignore it.',
+    'OUTPUT RULES:',
+    '- Return ONLY the final message text (no markdown fences, no commentary, no labels).',
+    '- Match the greeting and closing tone to the Subject (e.g., celebratory sign-off for holidays/New Year, action-oriented sign-off for campaigns/meetings).',
+    '- Keep paragraphs clean and well-spaced.',
+    '',
+    'Example (Subject-driven holiday greeting):',
+    'Subject: "Happy new year all managers"',
+    'Short note: ""',
+    'Output:',
+    'Happy New Year, Dear Managers!',
+    '',
+    'Wishing you all a prosperous, successful, and rewarding New Year filled with good health, renewed energy, and remarkable achievements.',
+    '',
+    'May this new year bring us stronger teamwork, greater commitment, and outstanding performance as we work together toward achieving our organizational goals.',
+    '',
+    'Wishing you and your families a wonderful New Year!',
+    '',
+    'Happy New Year!',
+    '',
+    'Now generate the message for:',
+    `Subject: "${cleanSubject || cleanNote}"`,
+    `Short note (optional context only): "${cleanSubject ? cleanNote : ''}"`,
   ].join('\n');
 }
 
@@ -108,15 +164,12 @@ async function generateWithGemini(rawInput, subject, apiKey) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      contents: [{ parts: [{ text: buildPrompt(rawInput, subject) }] }],
-      generationConfig: { temperature: 0.3 },
+      contents: [{ parts: [{ text: buildSubjectDrivenPrompt(rawInput, subject) }] }],
+      generationConfig: { temperature: 0.25 },
     }),
   });
 
-  if (!res.ok) {
-    throw new Error(`Gemini error ${res.status}`);
-  }
-
+  if (!res.ok) throw new Error(`Gemini error ${res.status}`);
   const data = await res.json();
   const text = data?.candidates?.[0]?.content?.parts
     ?.map((p) => p?.text || '')
@@ -128,30 +181,26 @@ async function generateWithGemini(rawInput, subject, apiKey) {
 
 async function generateWithPollinations(rawInput, subject, apiKey) {
   const headers = { 'Content-Type': 'application/json' };
-  if (apiKey) {
-    headers.Authorization = `Bearer ${apiKey}`;
-  }
+  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
 
   const res = await fetch('https://text.pollinations.ai/openai/chat/completions', {
     method: 'POST',
     headers,
     body: JSON.stringify({
       model: 'openai',
-      temperature: 0.3,
+      temperature: 0.25,
       messages: [
         {
           role: 'system',
-          content: 'You write formal, executive bank announcements. Return only the final message.',
+          content:
+            'You write Awash Bank announcements strictly derived from the Subject line. Return only the final message.',
         },
-        { role: 'user', content: buildPrompt(rawInput, subject) },
+        { role: 'user', content: buildSubjectDrivenPrompt(rawInput, subject) },
       ],
     }),
   });
 
-  if (!res.ok) {
-    throw new Error(`Pollinations error ${res.status}`);
-  }
-
+  if (!res.ok) throw new Error(`Pollinations error ${res.status}`);
   const data = await res.json();
   const cleaned = cleanModelOutput(data?.choices?.[0]?.message?.content || '');
   if (!cleaned) throw new Error('Empty Pollinations response');
@@ -159,14 +208,13 @@ async function generateWithPollinations(rawInput, subject, apiKey) {
 }
 
 export async function formatAnnouncementMessage(rawInput = '', options = {}) {
-  const raw = normalizeWhitespace(rawInput);
   const subject = normalizeWhitespace(options.subject || '');
-  if (!raw && !subject) return '';
+  const raw = normalizeWhitespace(rawInput);
+  if (!subject && !raw) return '';
 
   const geminiKey =
     options.geminiApiKey ||
     getEnvValue(['VITE_GEMINI_API_KEY', 'GEMINI_API_KEY']);
-
   const pollinationsKey =
     options.pollinationsApiKey ||
     getEnvValue(['VITE_POLLINATIONS_API_KEY', 'POLLINATIONS_API_KEY']);
@@ -183,9 +231,9 @@ export async function formatAnnouncementMessage(rawInput = '', options = {}) {
     try {
       return await generateWithPollinations(raw, subject, pollinationsKey);
     } catch {
-      // Fall through to deterministic fallback
+      // Fall through to local fallback
     }
   }
 
-  return fallbackFormatAnnouncement(raw, subject);
+  return fallbackFromSubject(subject, raw);
 }
