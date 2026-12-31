@@ -27,87 +27,110 @@ async function exportElementToGallery(element, filename = 'commitments-summary.p
     requestAnimationFrame(() => requestAnimationFrame(resolve))
   );
 
-  // Measure full unclipped dimensions (including horizontally scrolled table columns)
-  const scrollWrappers = Array.from(element.querySelectorAll('[data-capture-scroll="true"]'));
-  const maxScrollWidth = scrollWrappers.reduce((max, wrap) => {
-    const table = wrap.querySelector('table');
-    const w = Math.max(wrap.scrollWidth || 0, table?.scrollWidth || 0);
-    return Math.max(max, w);
-  }, 0);
-
-  const baseRect = element.getBoundingClientRect();
-  const fullWidth = Math.max(
-    Math.ceil(element.scrollWidth || 0),
-    Math.ceil(baseRect.width || 0),
-    Math.ceil(maxScrollWidth + 32)
+  // Temporarily unclip horizontal & vertical scroll containers so html-to-image
+  // serializes every column (including Total) and every row in full.
+  const scrollWrappers = Array.from(
+    element.querySelectorAll('[data-capture-scroll="true"]')
   );
-  const fullHeight = Math.ceil(element.scrollHeight || baseRect.height || 0);
+  const previousStyles = [];
 
-  const blob = await toBlob(element, {
-    cacheBust: true,
-    pixelRatio: 3,
-    backgroundColor: '#ffffff',
-    width: fullWidth,
-    height: fullHeight,
-    filter: (node) => node?.dataset?.captureHide !== 'true',
-    style: {
-      width: `${fullWidth}px`,
-      maxWidth: 'none',
-      height: `${fullHeight}px`,
-      maxHeight: 'none',
-      overflow: 'visible',
-    },
-    onClone: (clonedDoc) => {
-      const clonedRoot = clonedDoc.querySelector('[data-capture-root="commitments"]');
-      if (clonedRoot) {
-        clonedRoot.style.width = `${fullWidth}px`;
-        clonedRoot.style.maxWidth = 'none';
-        clonedRoot.style.overflow = 'visible';
-      }
-      clonedDoc.querySelectorAll('[data-capture-scroll="true"]').forEach((wrap) => {
-        wrap.style.overflow = 'visible';
-        wrap.style.overflowX = 'visible';
-        wrap.style.maxWidth = 'none';
-        wrap.style.width = '100%';
-        const table = wrap.querySelector('table');
-        if (table) {
-          table.style.width = '100%';
-          table.style.minWidth = `${Math.max(fullWidth - 32, 520)}px`;
-        }
-      });
-    },
-  });
+  const saveAndClear = (node, props) => {
+    const prev = {};
+    for (const prop of props) {
+      prev[prop] = node.style[prop];
+    }
+    previousStyles.push({ node, prev });
+    return prev;
+  };
 
-  if (!blob) {
-    throw new Error('Failed to generate PNG image.');
-  }
+  let targetWidth = Math.ceil(element.scrollWidth || element.getBoundingClientRect().width || 0);
 
-  const file = new File([blob], filename, { type: 'image/png' });
-
-  if (
-    typeof navigator !== 'undefined' &&
-    typeof navigator.canShare === 'function' &&
-    navigator.canShare({ files: [file] })
-  ) {
-    await navigator.share({
-      files: [file],
-      title: 'Commitments Summary',
-    });
-    return 'shared';
-  }
-
-  const url = URL.createObjectURL(blob);
   try {
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
+    saveAndClear(element, ['width', 'minWidth', 'maxWidth', 'overflow']);
+
+    for (const wrap of scrollWrappers) {
+      const table = wrap.querySelector('table');
+      saveAndClear(wrap, ['overflow', 'overflowX', 'maxWidth', 'width']);
+      if (table) {
+        saveAndClear(table, ['width', 'minWidth']);
+      }
+
+      wrap.style.overflow = 'visible';
+      wrap.style.overflowX = 'visible';
+      wrap.style.maxWidth = 'none';
+      wrap.style.width = 'max-content';
+
+      if (table) {
+        table.style.width = 'max-content';
+        table.style.minWidth = '100%';
+      }
+
+      const neededWidth = Math.ceil(
+        Math.max(wrap.scrollWidth || 0, table?.scrollWidth || 0) + 32
+      );
+      if (neededWidth > targetWidth) {
+        targetWidth = neededWidth;
+      }
+    }
+
+    element.style.width = `${targetWidth}px`;
+    element.style.minWidth = `${targetWidth}px`;
+    element.style.maxWidth = 'none';
+    element.style.overflow = 'visible';
+
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+
+    const fullHeight = Math.ceil(
+      element.scrollHeight || element.getBoundingClientRect().height || 0
+    );
+
+    const blob = await toBlob(element, {
+      cacheBust: true,
+      pixelRatio: 3,
+      backgroundColor: '#ffffff',
+      width: targetWidth,
+      height: fullHeight,
+      filter: (node) => node?.dataset?.captureHide !== 'true',
+    });
+
+    if (!blob) {
+      throw new Error('Failed to generate PNG image.');
+    }
+
+    const file = new File([blob], filename, { type: 'image/png' });
+
+    if (
+      typeof navigator !== 'undefined' &&
+      typeof navigator.canShare === 'function' &&
+      navigator.canShare({ files: [file] })
+    ) {
+      await navigator.share({
+        files: [file],
+        title: 'Commitments Summary',
+      });
+      return 'shared';
+    }
+
+    const url = URL.createObjectURL(blob);
+    try {
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    } finally {
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+    }
+    return 'downloaded';
   } finally {
-    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    for (let i = previousStyles.length - 1; i >= 0; i -= 1) {
+      const { node, prev } = previousStyles[i];
+      for (const [prop, val] of Object.entries(prev)) {
+        node.style[prop] = val;
+      }
+    }
   }
-  return 'downloaded';
 }
 
 export default function CommitmentsSummaryDashboard({
@@ -335,18 +358,18 @@ export default function CommitmentsSummaryDashboard({
           data-capture-scroll="true"
           className="overflow-x-auto rounded-xl border border-slate-200"
         >
-          <table className="w-full min-w-[460px] text-left text-xs border-collapse">
+          <table className="w-full min-w-[440px] text-left text-[11px] sm:text-xs border-collapse">
             <thead className="bg-[#26399A] text-white">
               <tr>
-                <th className="px-2.5 py-2 font-bold whitespace-nowrap">S.No</th>
-                <th className="px-2.5 py-2 font-bold whitespace-nowrap">
+                <th className="px-2 py-2 font-bold whitespace-nowrap">S.No</th>
+                <th className="px-2 py-2 font-bold whitespace-nowrap">
                   {groupBy === 'branch' ? 'Branch' : 'User'}
                 </th>
-                <th className="px-2.5 py-2 font-bold text-right whitespace-nowrap">IFB</th>
-                <th className="px-2.5 py-2 font-bold text-right whitespace-nowrap">
+                <th className="px-2 py-2 font-bold text-right whitespace-nowrap">IFB</th>
+                <th className="px-2 py-2 font-bold text-right whitespace-nowrap">
                   Conventional
                 </th>
-                <th className="px-2.5 py-2 font-bold text-right whitespace-nowrap">Total</th>
+                <th className="px-2 py-2 font-bold text-right whitespace-nowrap">Total</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -360,19 +383,19 @@ export default function CommitmentsSummaryDashboard({
                 ) : (
                   branchRows.map((row, idx) => (
                     <tr key={row.branch} className="hover:bg-slate-50">
-                      <td className="px-2.5 py-2 font-semibold text-slate-500 whitespace-nowrap">
+                      <td className="px-2 py-2 font-semibold text-slate-500 whitespace-nowrap">
                         {idx + 1}
                       </td>
-                      <td className="px-2.5 py-2 font-bold text-slate-900 whitespace-nowrap">
+                      <td className="px-2 py-2 font-bold text-slate-900 whitespace-nowrap">
                         {row.branch}
                       </td>
-                      <td className="px-2.5 py-2 text-right font-semibold text-emerald-700 whitespace-nowrap">
+                      <td className="px-2 py-2 text-right font-semibold text-emerald-700 whitespace-nowrap">
                         {formatMoney(row.ifb)}
                       </td>
-                      <td className="px-2.5 py-2 text-right font-semibold text-[#26399A] whitespace-nowrap">
+                      <td className="px-2 py-2 text-right font-semibold text-[#26399A] whitespace-nowrap">
                         {formatMoney(row.conventional)}
                       </td>
-                      <td className="px-2.5 py-2 text-right font-extrabold text-[#E65100] whitespace-nowrap">
+                      <td className="px-2 py-2 text-right font-extrabold text-[#E65100] whitespace-nowrap">
                         {formatMoney(row.total)}
                       </td>
                     </tr>
@@ -387,20 +410,20 @@ export default function CommitmentsSummaryDashboard({
               ) : (
                 userRows.map((row, idx) => (
                   <tr key={row.username} className="hover:bg-slate-50">
-                    <td className="px-2.5 py-2 font-semibold text-slate-500 whitespace-nowrap">
+                    <td className="px-2 py-2 font-semibold text-slate-500 whitespace-nowrap">
                       {idx + 1}
                     </td>
-                    <td className="px-2.5 py-2 font-bold text-slate-900 whitespace-nowrap">
+                    <td className="px-2 py-2 font-bold text-slate-900 whitespace-nowrap">
                       {row.label}{' '}
                       <span className="font-normal text-slate-400">@{row.username}</span>
                     </td>
-                    <td className="px-2.5 py-2 text-right font-semibold text-emerald-700 whitespace-nowrap">
+                    <td className="px-2 py-2 text-right font-semibold text-emerald-700 whitespace-nowrap">
                       {formatMoney(row.ifb)}
                     </td>
-                    <td className="px-2.5 py-2 text-right font-semibold text-[#26399A] whitespace-nowrap">
+                    <td className="px-2 py-2 text-right font-semibold text-[#26399A] whitespace-nowrap">
                       {formatMoney(row.conventional)}
                     </td>
-                    <td className="px-2.5 py-2 text-right font-extrabold text-[#E65100] whitespace-nowrap">
+                    <td className="px-2 py-2 text-right font-extrabold text-[#E65100] whitespace-nowrap">
                       {formatMoney(row.total)}
                     </td>
                   </tr>
@@ -409,16 +432,16 @@ export default function CommitmentsSummaryDashboard({
             </tbody>
             <tfoot className="bg-slate-100 font-extrabold text-slate-900">
               <tr>
-                <td className="px-2.5 py-2 whitespace-nowrap" colSpan={2}>
+                <td className="px-2 py-2 whitespace-nowrap" colSpan={2}>
                   Total
                 </td>
-                <td className="px-2.5 py-2 text-right text-emerald-700 whitespace-nowrap">
+                <td className="px-2 py-2 text-right text-emerald-700 whitespace-nowrap">
                   {formatMoney(totals.ifb)}
                 </td>
-                <td className="px-2.5 py-2 text-right text-[#26399A] whitespace-nowrap">
+                <td className="px-2 py-2 text-right text-[#26399A] whitespace-nowrap">
                   {formatMoney(totals.conventional)}
                 </td>
-                <td className="px-2.5 py-2 text-right text-[#E65100] whitespace-nowrap">
+                <td className="px-2 py-2 text-right text-[#E65100] whitespace-nowrap">
                   {formatMoney(totals.grandTotal)}
                 </td>
               </tr>
