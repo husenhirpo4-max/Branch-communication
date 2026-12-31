@@ -63,6 +63,75 @@ function resolveBankConfig(post) {
   };
 }
 
+function sanitizeTelHref(rawPhone) {
+  const cleaned = String(rawPhone || '').replace(/[^\d+]/g, '');
+  return cleaned ? `tel:${cleaned}` : '';
+}
+
+function formatExpiryCountdown(expiresAt, now) {
+  if (!expiresAt) return '';
+  const diff = expiresAt - now;
+  if (diff <= 0) {
+    return `Expired ${new Date(expiresAt).toLocaleString([], {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    })}`;
+  }
+  const totalMins = Math.ceil(diff / 60000);
+  if (totalMins < 60) return `Expires in ${totalMins}m`;
+  const hrs = Math.floor(totalMins / 60);
+  const mins = totalMins % 60;
+  if (hrs < 24) return mins ? `Expires in ${hrs}h ${mins}m` : `Expires in ${hrs}h`;
+  const days = Math.floor(hrs / 24);
+  return `Expires in ${days}d`;
+}
+
+function RenderRtgsBody({ body, bodyColorClass, isIncoming, isOutgoing }) {
+  const lines = String(body || '').split('\n');
+  const linkColor = isIncoming
+    ? 'text-emerald-700 decoration-emerald-600/70 hover:text-emerald-800'
+    : isOutgoing
+      ? 'text-red-600 decoration-red-500/70 hover:text-red-700'
+      : 'text-[#26399A] decoration-[#26399A]/60';
+
+  return (
+    <div className={`text-sm leading-relaxed space-y-0.5 ${bodyColorClass}`}>
+      {lines.map((line, idx) => {
+        const contactMatch = line.match(/^(contact\s*:\s*)(.+)$/i);
+        if (contactMatch) {
+          const prefix = contactMatch[1];
+          const phoneText = contactMatch[2].trim();
+          const telHref = sanitizeTelHref(phoneText);
+          return (
+            <div key={idx}>
+              <span>{prefix}</span>
+              {telHref ? (
+                <a
+                  href={telHref}
+                  aria-label={`Call ${phoneText}`}
+                  className={`inline-flex items-center gap-1 font-semibold underline underline-offset-2 ${linkColor}`}
+                >
+                  <span>📞</span>
+                  <span>{phoneText}</span>
+                </a>
+              ) : (
+                <span>{phoneText}</span>
+              )}
+            </div>
+          );
+        }
+        return (
+          <div key={idx} className="min-h-[1.25rem]">
+            {line}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function BankBadgeLogo({ post }) {
   const bank = useMemo(() => resolveBankConfig(post), [post]);
   const [imgFailed, setImgFailed] = useState(false);
@@ -123,6 +192,7 @@ export default function PostCardWithEngagement({
   const isRtgs = post.type === 'Rtgs';
   const isIncoming = isRtgs && post.rtgsDirection === 'Incoming';
   const isOutgoing = isRtgs && post.rtgsDirection === 'Outgoing';
+  const isExpired = Boolean(post.expiresAt && post.expiresAt <= Date.now());
 
   const bodyColorClass = isIncoming
     ? 'text-emerald-700 font-medium'
@@ -141,6 +211,8 @@ export default function PostCardWithEngagement({
     : isOutgoing
       ? 'bg-red-50 text-red-700 border-red-200'
       : 'bg-[#EEF2FF] text-[#26399A] border-[#C7D2FE]';
+
+  const expiryLabel = isRtgs ? formatExpiryCountdown(post.expiresAt, Date.now()) : '';
 
   const likes = post.reactions?.like || [];
   const loves = post.reactions?.love || [];
@@ -166,7 +238,13 @@ export default function PostCardWithEngagement({
   };
 
   return (
-    <article className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
+    <article
+      className={`rounded-2xl border p-4 shadow-xs space-y-3 ${
+        isExpired
+          ? 'border-amber-300 bg-amber-50/40'
+          : 'border-slate-200 bg-white'
+      }`}
+    >
       <div className="flex items-start justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <span
@@ -174,6 +252,17 @@ export default function PostCardWithEngagement({
           >
             {badgeLabel}
           </span>
+          {isRtgs && expiryLabel && (
+            <span
+              className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                isExpired
+                  ? 'border-amber-300 bg-amber-100 text-amber-900'
+                  : 'border-slate-200 bg-slate-50 text-slate-600'
+              }`}
+            >
+              {expiryLabel}
+            </span>
+          )}
         </div>
 
         {isSuperAdmin && (
@@ -228,6 +317,13 @@ export default function PostCardWithEngagement({
                 </button>
               </div>
             </div>
+          ) : isRtgs ? (
+            <RenderRtgsBody
+              body={post.body}
+              bodyColorClass={bodyColorClass}
+              isIncoming={isIncoming}
+              isOutgoing={isOutgoing}
+            />
           ) : (
             <div className={`whitespace-pre-line text-sm leading-relaxed ${bodyColorClass}`}>
               {post.body}
