@@ -1,50 +1,58 @@
 import React from 'react';
-import {
-  LayoutDashboard,
-  Megaphone,
-  ArrowDownLeft,
-  ArrowUpRight,
-  PlusSquare,
-  Shield,
-  UserCheck,
-} from 'lucide-react';
-
-const ALL_TABS = [
-  { id: 'dash', label: 'Dash', icon: LayoutDashboard, superOnly: true },
-  { id: 'feed', label: 'Feed', icon: Megaphone },
-  { id: 'incoming', label: 'Incoming Rtgs', icon: ArrowDownLeft },
-  { id: 'outgoing', label: 'Outgoing Rtgs', icon: ArrowUpRight },
-  { id: 'post', label: 'Posts', icon: PlusSquare },
-  { id: 'admin', label: 'Admin', icon: Shield, superOnly: true },
-  { id: 'profile', label: 'Profile', icon: UserCheck },
-];
 
 export default function BottomNav({ activeTab, onSelect, isSuperAdmin }) {
-  const tabs = isSuperAdmin
-    ? ALL_TABS
-    : ALL_TABS.filter((t) =>
-        ['feed', 'incoming', 'outgoing', 'post', 'profile'].includes(t.id)
-      );
+  const tabs = [
+    ...(isSuperAdmin ? [{ id: 'dash', label: 'Dash', icon: '▦' }] : []),
+    { id: 'feed', label: 'Feed', icon: '📣' },
+    { id: 'incoming', label: 'Incoming', icon: '↙' },
+    { id: 'outgoing', label: 'Outgoing', icon: '↗' },
+    { id: 'post', label: 'Posts', icon: '＋' },
+    ...(isSuperAdmin ? [{ id: 'admin', label: 'Admin', icon: '🛡' }] : []),
+    { id: 'profile', label: 'Profile', icon: '👤' },
+  ];
 
   return (
-    <nav className="fixed bottom-0 inset-x-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur safe-bottom">
-      <div className="mx-auto flex max-w-2xl items-center justify-between px-1 py-1">
+    <nav
+      aria-label="Primary navigation"
+      className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200/90 bg-white/95 backdrop-blur-md shadow-[0_-4px_16px_rgba(15,23,42,0.06)]"
+      style={{
+        paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 6px)',
+        touchAction: 'manipulation',
+      }}
+    >
+      <div className="mx-auto flex max-w-2xl items-stretch justify-around px-1.5 pt-1.5">
         {tabs.map((tab) => {
-          const Icon = tab.icon;
           const active = activeTab === tab.id;
           return (
             <button
               key={tab.id}
               type="button"
               onClick={() => onSelect(tab.id)}
-              className={`flex min-w-0 flex-1 flex-col items-center gap-0.5 rounded-xl px-1 py-1 text-[10px] leading-tight transition ${
+              aria-current={active ? 'page' : undefined}
+              className={`flex min-h-[48px] min-w-0 flex-1 flex-col items-center justify-center rounded-xl px-1 py-1 transition-colors ${
                 active
-                  ? 'bg-[#E65100]/12 text-[#E65100] font-bold'
-                  : 'text-[#26399A]/80 hover:bg-[#26399A]/5 font-medium'
+                  ? 'bg-[#EEF2FF] text-[#26399A] font-bold'
+                  : 'text-slate-600 hover:bg-slate-50 font-medium'
               }`}
             >
-              <Icon className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate max-w-full">{tab.label}</span>
+              <span
+                className={`text-[15px] leading-none mb-1 ${
+                  tab.id === 'incoming'
+                    ? active
+                      ? 'text-emerald-700'
+                      : 'text-emerald-600'
+                    : tab.id === 'outgoing'
+                      ? active
+                        ? 'text-red-600'
+                        : 'text-red-500'
+                      : ''
+                }`}
+              >
+                {tab.icon}
+              </span>
+              <span className="w-full truncate text-center text-[10px] leading-tight">
+                {tab.label}
+              </span>
             </button>
           );
         })}
