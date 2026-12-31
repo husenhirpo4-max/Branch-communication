@@ -484,21 +484,28 @@ export default function App() {
 
   if (!currentUser) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#F5F7FB] p-4">
+      <div
+        className="min-h-dvh w-full overflow-x-hidden flex flex-col items-center justify-center bg-[#F5F7FB] px-4"
+        style={{
+          paddingTop: 'max(16px, env(safe-area-inset-top, 0px))',
+          paddingBottom: 'max(16px, env(safe-area-inset-bottom, 0px))',
+          touchAction: 'manipulation',
+        }}
+      >
         <form
           onSubmit={handleLogin}
-          className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 space-y-4 shadow-sm"
+          className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 space-y-3.5 shadow-sm"
         >
           <div className="text-center space-y-1">
             <img
               src="/awash-bank.png"
               alt="Awash Bank"
-              className="mx-auto h-12 w-auto object-contain"
+              className="mx-auto h-11 w-auto object-contain"
               onError={(e) => {
                 e.currentTarget.style.display = 'none';
               }}
             />
-            <h1 className="text-lg font-extrabold text-[#26399A]">Branch Communications</h1>
+            <h1 className="text-base font-extrabold text-[#26399A]">Branch Communications</h1>
           </div>
           {loginError && (
             <div className="rounded-xl bg-red-50 px-3 py-2 text-xs text-red-700">{loginError}</div>
@@ -508,7 +515,9 @@ export default function App() {
             <input
               value={loginUsername}
               onChange={(e) => setLoginUsername(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              autoCapitalize="none"
+              autoCorrect="off"
+              className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-base text-slate-900"
             />
           </div>
           <div>
@@ -518,12 +527,12 @@ export default function App() {
               value={loginPassword}
               onChange={(e) => setLoginPassword(e.target.value)}
               placeholder="Enter password"
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-base text-slate-900"
             />
           </div>
           <button
             type="submit"
-            className="w-full rounded-xl bg-[#26399A] py-2.5 text-sm font-semibold text-white"
+            className="w-full rounded-xl bg-[#26399A] py-3 text-sm font-semibold text-white active:scale-[0.99]"
           >
             Sign In
           </button>
@@ -547,7 +556,13 @@ export default function App() {
   const isAnnouncementComposer = isSuperAdmin && effectivePostType === 'Announcements';
 
   return (
-    <div className="min-h-screen bg-[#F5F7FB] pb-24">
+    <div
+      className="min-h-dvh w-full overflow-x-hidden bg-[#F5F7FB]"
+      style={{
+        paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 6rem)',
+        touchAction: 'manipulation',
+      }}
+    >
       <AwashHeader
         currentUser={currentUser}
         onLogout={() => setCurrentUser(null)}
