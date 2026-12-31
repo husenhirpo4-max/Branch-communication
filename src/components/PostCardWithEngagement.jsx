@@ -1,71 +1,237 @@
 import React, { useMemo, useState } from 'react';
 
-const BANK_LOGO_MAP = [
-  { match: /abay/i, file: '/banks/abay.png', label: 'Abay Bank' },
-  { match: /addis/i, file: '/banks/addis.png', label: 'Addis Bank' },
-  { match: /amhara/i, file: '/banks/amhara.png', label: 'Amhara Bank' },
-  { match: /awash/i, file: '/banks/awash.png', label: 'Awash Bank' },
-  { match: /berhan/i, file: '/banks/berhan.png', label: 'Berhan Bank' },
-  { match: /bunna|buna/i, file: '/banks/bunna.png', label: 'Bunna Bank' },
-  { match: /cbe|commercial bank/i, file: '/banks/cbe.png', label: 'CBE' },
-  { match: /coop|oromia bank/i, file: '/banks/coop.png', label: 'Coop Bank' },
-  { match: /dashen/i, file: '/banks/dashen.png', label: 'Dashen Bank' },
-  { match: /enat/i, file: '/banks/enat.png', label: 'Enat Bank' },
-  { match: /ethiopian|telebirr/i, file: '/banks/cbe.png', label: 'Bank' },
-  { match: /geda/i, file: '/banks/geda.png', label: 'Geda Bank' },
-  { match: /hibret|united/i, file: '/banks/hibret.png', label: 'Hibret Bank' },
-  { match: /hijra/i, file: '/banks/hijra.png', label: 'Hijra Bank' },
-  { match: /nib/i, file: '/banks/nib.png', label: 'Nib Bank' },
-  { match: /oromia/i, file: '/banks/oromia.png', label: 'Oromia Bank' },
-  { match: /rammis/i, file: '/banks/rammis.png', label: 'Rammis Bank' },
-  { match: /shabelle/i, file: '/banks/shabelle.png', label: 'Shabelle Bank' },
-  { match: /siinqee/i, file: '/banks/siinqee.png', label: 'Siinqee Bank' },
-  { match: /tsedey/i, file: '/banks/tsedey.png', label: 'Tsedey Bank' },
-  { match: /wegagen/i, file: '/banks/wegagen.png', label: 'Wegagen Bank' },
-  { match: /zamzam/i, file: '/banks/zamzam.png', label: 'Zamzam Bank' },
-  { match: /zemen/i, file: '/banks/zemen.png', label: 'Zemen Bank' },
+const BANK_CONFIGS = [
+  {
+    key: 'berhan',
+    match: /berhan/i,
+    label: 'Berhan Bank',
+    primary: '#005596',
+    accent: '#F58220',
+    mark: 'BB',
+  },
+  {
+    key: 'abay',
+    match: /abay/i,
+    label: 'Abay Bank',
+    primary: '#0B6623',
+    accent: '#D4AF37',
+    mark: 'AB',
+  },
+  {
+    key: 'amhara',
+    match: /amhara/i,
+    label: 'Amhara Bank',
+    primary: '#0066B3',
+    accent: '#E5A910',
+    mark: 'AM',
+  },
+  {
+    key: 'awash',
+    match: /awash/i,
+    label: 'Awash Bank',
+    primary: '#26399A',
+    accent: '#E65100',
+    mark: 'AW',
+  },
+  {
+    key: 'cbe',
+    match: /\bcbe\b|commercial bank/i,
+    label: 'CBE',
+    primary: '#6A1B9A',
+    accent: '#F9A825',
+    mark: 'CBE',
+  },
+  {
+    key: 'coop',
+    match: /coop|oromia bank/i,
+    label: 'Coop Bank',
+    primary: '#007A33',
+    accent: '#FFB81C',
+    mark: 'CB',
+  },
+  {
+    key: 'dashen',
+    match: /dashen/i,
+    label: 'Dashen Bank',
+    primary: '#1B365D',
+    accent: '#C8102E',
+    mark: 'DB',
+  },
+  {
+    key: 'oromia',
+    match: /oromia/i,
+    label: 'Oromia Bank',
+    primary: '#006837',
+    accent: '#F7941D',
+    mark: 'OB',
+  },
+  {
+    key: 'hibret',
+    match: /hibret|united/i,
+    label: 'Hibret Bank',
+    primary: '#003366',
+    accent: '#D9232E',
+    mark: 'HB',
+  },
+  {
+    key: 'wegagen',
+    match: /wegagen/i,
+    label: 'Wegagen Bank',
+    primary: '#B71C1C',
+    accent: '#263238',
+    mark: 'WB',
+  },
+  {
+    key: 'nib',
+    match: /\bnib\b/i,
+    label: 'Nib Bank',
+    primary: '#0D47A1',
+    accent: '#FF8F00',
+    mark: 'NB',
+  },
+  {
+    key: 'bunna',
+    match: /bunna|buna/i,
+    label: 'Bunna Bank',
+    primary: '#4E342E',
+    accent: '#EF6C00',
+    mark: 'BB',
+  },
+  {
+    key: 'zemen',
+    match: /zemen/i,
+    label: 'Zemen Bank',
+    primary: '#8E0000',
+    accent: '#37474F',
+    mark: 'ZB',
+  },
+  {
+    key: 'hijra',
+    match: /hijra/i,
+    label: 'Hijra Bank',
+    primary: '#00695C',
+    accent: '#C5A059',
+    mark: 'HJ',
+  },
+  {
+    key: 'siinqee',
+    match: /siinqee/i,
+    label: 'Siinqee Bank',
+    primary: '#1565C0',
+    accent: '#2E7D32',
+    mark: 'SB',
+  },
+  {
+    key: 'tsedey',
+    match: /tsedey/i,
+    label: 'Tsedey Bank',
+    primary: '#1B5E20',
+    accent: '#F9A825',
+    mark: 'TB',
+  },
+  {
+    key: 'enat',
+    match: /enat/i,
+    label: 'Enat Bank',
+    primary: '#AD1457',
+    accent: '#6A1B9A',
+    mark: 'EB',
+  },
+  {
+    key: 'geda',
+    match: /geda/i,
+    label: 'Geda Bank',
+    primary: '#004D40',
+    accent: '#FF8F00',
+    mark: 'GB',
+  },
+  {
+    key: 'shabelle',
+    match: /shabelle/i,
+    label: 'Shabelle Bank',
+    primary: '#0277BD',
+    accent: '#00838F',
+    mark: 'SH',
+  },
+  {
+    key: 'rammis',
+    match: /rammis/i,
+    label: 'Rammis Bank',
+    primary: '#283593',
+    accent: '#00897B',
+    mark: 'RB',
+  },
 ];
 
-function resolveBankLogo(post) {
+function resolveBankConfig(post) {
   const haystack = `${post?.bankName || ''} ${post?.body || ''}`;
-  const found = BANK_LOGO_MAP.find((item) => item.match.test(haystack));
+  const found = BANK_CONFIGS.find((b) => b.match.test(haystack));
   if (found) return found;
 
-  const fallbackName = String(post?.bankName || 'Bank').trim();
-  const slug = fallbackName
-    .toLowerCase()
-    .replace(/\bs\.?\s*c\.?\b/g, '')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '');
+  const cleanLabel = String(post?.bankName || 'Bank').trim() || 'Bank';
+  const initials = cleanLabel
+    .split(/\s+/)
+    .filter((w) => !/^(s\.?c\.?|bank|share|company)$/i.test(w))
+    .slice(0, 2)
+    .map((w) => w[0]?.toUpperCase() || '')
+    .join('');
 
   return {
-    file: slug ? `/banks/${slug}.png` : '/banks/default.png',
-    label: fallbackName || 'Bank',
+    key: 'generic',
+    label: cleanLabel,
+    primary: '#26399A',
+    accent: '#E65100',
+    mark: initials || 'BK',
   };
 }
 
 function BankBadgeLogo({ post }) {
-  const [imgError, setImgError] = useState(false);
-  const bank = useMemo(() => resolveBankLogo(post), [post]);
+  const bank = useMemo(() => resolveBankConfig(post), [post]);
+  const [customAssetFailed, setCustomAssetFailed] = useState(false);
 
-  if (imgError) {
-    return (
-      <div className="flex h-11 w-24 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 px-2 text-[11px] font-bold text-[#26399A] shadow-xs">
-        {bank.label}
-      </div>
-    );
-  }
+  const customAssetSrc = useMemo(() => {
+    if (bank.key === 'generic') return '';
+    return `/banks/${bank.key}.png`;
+  }, [bank.key]);
 
   return (
-    <div className="flex h-12 w-28 items-center justify-center overflow-hidden rounded-xl border border-slate-200/90 bg-white px-2 py-1 shadow-xs">
-      <img
-        src={bank.file}
-        alt={bank.label}
-        loading="eager"
-        decoding="async"
-        onError={() => setImgError(true)}
-        className="max-h-full max-w-full object-contain"
-      />
+    <div
+      title={bank.label}
+      className="flex h-12 w-28 items-center justify-center gap-1.5 overflow-hidden rounded-xl border border-slate-200/90 bg-white px-2 py-1 shadow-xs"
+    >
+      {customAssetSrc && !customAssetFailed ? (
+        <img
+          src={customAssetSrc}
+          alt={bank.label}
+          loading="eager"
+          decoding="async"
+          onError={() => setCustomAssetFailed(true)}
+          className="max-h-full max-w-full object-contain"
+        />
+      ) : (
+        <>
+          <svg
+            viewBox="0 0 36 36"
+            className="h-8 w-8 shrink-0"
+            role="img"
+            aria-label={bank.label}
+          >
+            <rect x="2" y="2" width="32" height="32" rx="9" fill={bank.primary} />
+            <path
+              d="M8 25L15 11h4l-7 14H8zm9 0l5-10h4l-5 10h-4z"
+              fill="#FFFFFF"
+              opacity="0.95"
+            />
+            <circle cx="28" cy="10" r="4.5" fill={bank.accent} />
+          </svg>
+          <span
+            className="truncate text-[10px] font-extrabold tracking-tight"
+            style={{ color: bank.primary }}
+          >
+            {bank.mark}
+          </span>
+        </>
+      )}
     </div>
   );
 }
@@ -144,32 +310,29 @@ export default function PostCardWithEngagement({
           </span>
         </div>
 
-        <div className="flex items-center gap-2 text-xs text-slate-500">
-          <span>by {post.author}</span>
-          {isSuperAdmin && (
-            <>
-              <button
-                type="button"
-                onClick={() => {
-                  setDraftBody(post.body || '');
-                  setIsEditingPost((v) => !v);
-                }}
-                aria-label="Edit post"
-                className="rounded-lg p-1 text-slate-600 hover:bg-slate-100"
-              >
-                ✎
-              </button>
-              <button
-                type="button"
-                onClick={() => onDeletePost?.(post.id)}
-                aria-label="Delete post"
-                className="rounded-lg p-1 text-red-600 hover:bg-red-50"
-              >
-                🗑
-              </button>
-            </>
-          )}
-        </div>
+        {isSuperAdmin && (
+          <div className="flex items-center gap-1.5 text-xs text-slate-500">
+            <button
+              type="button"
+              onClick={() => {
+                setDraftBody(post.body || '');
+                setIsEditingPost((v) => !v);
+              }}
+              aria-label="Edit post"
+              className="rounded-lg p-1 text-slate-600 hover:bg-slate-100"
+            >
+              ✎
+            </button>
+            <button
+              type="button"
+              onClick={() => onDeletePost?.(post.id)}
+              aria-label="Delete post"
+              className="rounded-lg p-1 text-red-600 hover:bg-red-50"
+            >
+              🗑
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="flex items-start justify-between gap-3">
