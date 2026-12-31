@@ -175,6 +175,10 @@ export default function PostCardWithEngagement({
   post,
   currentUser,
   isSuperAdmin,
+  hideReplies = false,
+  disableReplies = false,
+  allowReplies,
+  showReplyBox,
   onToggleReaction,
   onClearAllReactions,
   onAddReply,
@@ -190,9 +194,19 @@ export default function PostCardWithEngagement({
   const [draftReply, setDraftReply] = useState('');
 
   const isRtgs = post.type === 'Rtgs';
+  const isCommitment = post.type === 'Commitments' || post.kind === 'commitment';
   const isIncoming = isRtgs && post.rtgsDirection === 'Incoming';
   const isOutgoing = isRtgs && post.rtgsDirection === 'Outgoing';
   const isExpired = Boolean(post.expiresAt && post.expiresAt <= Date.now());
+
+  const repliesHidden =
+    Boolean(hideReplies) ||
+    Boolean(disableReplies) ||
+    allowReplies === false ||
+    showReplyBox === false ||
+    Boolean(post?.repliesDisabled) ||
+    post?.allowReplies === false ||
+    (isCommitment && !isSuperAdmin);
 
   const bodyColorClass = isIncoming
     ? 'text-emerald-700 font-medium'
@@ -231,6 +245,7 @@ export default function PostCardWithEngagement({
 
   const submitReply = (e) => {
     e.preventDefault();
+    if (repliesHidden) return;
     const trimmed = replyText.trim();
     if (!trimmed) return;
     onAddReply?.(post.id, trimmed);
@@ -362,9 +377,11 @@ export default function PostCardWithEngagement({
           >
             ♡ Appreciate {loves.length}
           </button>
-          <span className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 font-medium text-slate-600">
-            💬 {replies.length}
-          </span>
+          {!repliesHidden && (
+            <span className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 font-medium text-slate-600">
+              💬 {replies.length}
+            </span>
+          )}
           {isSuperAdmin && (likes.length > 0 || loves.length > 0) && (
             <button
               type="button"
@@ -439,20 +456,22 @@ export default function PostCardWithEngagement({
         </div>
       )}
 
-      <form onSubmit={submitReply} className="flex items-center gap-2">
-        <input
-          value={replyText}
-          onChange={(e) => setReplyText(e.target.value)}
-          placeholder="Write a reply..."
-          className="flex-1 rounded-xl border border-slate-200 bg-[#F8FAFC] px-3 py-2 text-sm text-slate-800"
-        />
-        <button
-          type="submit"
-          className="rounded-xl bg-[#26399A] px-4 py-2 text-sm font-semibold text-white hover:bg-[#1f2f80]"
-        >
-          Reply
-        </button>
-      </form>
+      {!repliesHidden && (
+        <form onSubmit={submitReply} className="flex items-center gap-2">
+          <input
+            value={replyText}
+            onChange={(e) => setReplyText(e.target.value)}
+            placeholder="Write a reply..."
+            className="flex-1 rounded-xl border border-slate-200 bg-[#F8FAFC] px-3 py-2 text-sm text-slate-800"
+          />
+          <button
+            type="submit"
+            className="rounded-xl bg-[#26399A] px-4 py-2 text-sm font-semibold text-white hover:bg-[#1f2f80]"
+          >
+            Reply
+          </button>
+        </form>
+      )}
     </article>
   );
 }
