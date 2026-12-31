@@ -155,7 +155,10 @@ export default function App() {
     if (!isSuperAdmin && (activeTab === 'dash' || activeTab === 'admin')) {
       setActiveTab('feed');
     }
-  }, [currentUser, isSuperAdmin, activeTab]);
+    if (!isSuperAdmin && postType !== 'Rtgs') {
+      setPostType('Rtgs');
+    }
+  }, [currentUser, isSuperAdmin, activeTab, postType]);
 
   const visiblePostsForCurrentTab = useMemo(() => {
     const now = Date.now();
@@ -208,6 +211,7 @@ export default function App() {
         users.find((u) => u.username.toLowerCase() === 'hussienh') || DEFAULT_USERS[0];
       setLoginError('');
       setCurrentUser({ ...adminUser, username: 'hussienh', role: 'super_admin' });
+      setPostType('Announcements');
       setActiveTab('dash');
       return;
     }
@@ -222,11 +226,12 @@ export default function App() {
     }
     setLoginError('');
     setCurrentUser(found);
-    setActiveTab(found.role === 'super_admin' || found.username === 'hussienh' ? 'dash' : 'feed');
+    setPostType('Rtgs');
+    setActiveTab('feed');
   };
 
   const handleGenerateAnnouncement = async () => {
-    if (isGenerating || isPublishing) return;
+    if (isGenerating || isPublishing || !isSuperAdmin) return;
     const raw = postBody.trim();
     const subj = announcementSubject.trim();
     if (!raw && !subj) {
@@ -239,6 +244,8 @@ export default function App() {
     try {
       const generated = await formatAnnouncementMessage(raw, {
         subject: subj,
+        branchName: currentUser?.branch || 'Arsi Negele',
+        managerName: currentUser?.fullName || currentUser?.username || '',
       });
       if (generated) {
         setPostBody(generated);
@@ -253,7 +260,7 @@ export default function App() {
   const handlePublish = async (e) => {
     e.preventDefault();
     if (!currentUser || isPublishing || isGenerating) return;
-    const effectiveType = isSuperAdmin ? postType : 'Others';
+    const effectiveType = isSuperAdmin ? postType : 'Rtgs';
 
     let finalBody = postBody.trim();
     let rtgsDirection = null;
@@ -273,7 +280,12 @@ export default function App() {
     } else if (effectiveType === 'Announcements' && !finalBody && cleanSubject) {
       setIsPublishing(true);
       try {
-        finalBody = (await formatAnnouncementMessage('', { subject: cleanSubject })) || '';
+        finalBody =
+          (await formatAnnouncementMessage('', {
+            subject: cleanSubject,
+            branchName: currentUser?.branch || 'Arsi Negele',
+            managerName: currentUser?.fullName || currentUser?.username || '',
+          })) || '';
       } finally {
         setIsPublishing(false);
       }
@@ -299,7 +311,10 @@ export default function App() {
 
     setPosts((prev) => [newPost, ...prev]);
     insertPostToSupabase(newPost);
-    addLog('PUBLISH_POST', `${effectiveType} by ${currentUser.username}`);
+    addLog(
+      'PUBLISH_POST',
+      `${effectiveType}${rtgsDirection ? ` (${rtgsDirection})` : ''} by ${currentUser.username}`
+    );
     setPostBody('');
     setAnnouncementSubject('');
     setGenerateError('');
@@ -489,7 +504,8 @@ export default function App() {
     (p) => p.type === 'Announcements' || p.type === 'Others'
   );
 
-  const isAnnouncementComposer = isSuperAdmin && postType === 'Announcements';
+  const effectivePostType = isSuperAdmin ? postType : 'Rtgs';
+  const isAnnouncementComposer = isSuperAdmin && effectivePostType === 'Announcements';
 
   return (
     <div className="min-h-screen bg-[#F5F7FB] pb-24">
@@ -515,7 +531,7 @@ export default function App() {
               </div>
               <div className="rounded-2xl border border-slate-200 bg-white p-3">
                 <div className="text-[11px] text-slate-500">Outgoing Rtgs</div>
-                <div className="text-xl font-extrabold text-[#E65100]">
+                <div className="text-xl font-extrabold text-red-600">
                   {outgoingActive.length}
                 </div>
               </div>
@@ -533,17 +549,17 @@ export default function App() {
 
             <div className="grid grid-cols-2 gap-2.5">
               <div className="rounded-2xl border border-slate-200 bg-white p-3 space-y-1.5">
-                <div className="text-xs font-bold text-[#26399A]">Incoming RTGS Preview</div>
+                <div className="text-xs font-bold text-emerald-700">Incoming RTGS Preview</div>
                 {incomingActive.slice(0, 2).map((p) => (
-                  <div key={p.id} className="text-xs text-slate-700 truncate">
+                  <div key={p.id} className="text-xs text-emerald-700 truncate">
                     {p.bankName || 'Bank'} · by {p.author}
                   </div>
                 ))}
               </div>
               <div className="rounded-2xl border border-slate-200 bg-white p-3 space-y-1.5">
-                <div className="text-xs font-bold text-[#E65100]">Outgoing RTGS Preview</div>
+                <div className="text-xs font-bold text-red-600">Outgoing RTGS Preview</div>
                 {outgoingActive.slice(0, 2).map((p) => (
-                  <div key={p.id} className="text-xs text-slate-700 truncate">
+                  <div key={p.id} className="text-xs text-red-600 truncate">
                     {p.bankName || 'Bank'} · by {p.author}
                   </div>
                 ))}
@@ -586,13 +602,14 @@ export default function App() {
                   What?
                 </label>
                 <select
-                  value={isSuperAdmin ? postType : 'Others'}
+                  value={effectivePostType}
                   onChange={(e) => {
+                    if (!isSuperAdmin) return;
                     setPostType(e.target.value);
                     setGenerateError('');
                   }}
                   disabled={!isSuperAdmin}
-                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm disabled:bg-slate-50 disabled:text-slate-700"
                 >
                   {isSuperAdmin ? (
                     <>
@@ -602,12 +619,12 @@ export default function App() {
                       <option value="Others">Others</option>
                     </>
                   ) : (
-                    <option value="Others">Others</option>
+                    <option value="Rtgs">Rtgs</option>
                   )}
                 </select>
               </div>
 
-              {isSuperAdmin && postType === 'Rtgs' ? (
+              {effectivePostType === 'Rtgs' ? (
                 <RtgsComposer
                   rtgsSubtype={rtgsSubtype}
                   onChangeSubtype={setRtgsSubtype}
