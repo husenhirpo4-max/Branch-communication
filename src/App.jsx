@@ -19,6 +19,17 @@ const STORAGE_POSTS = 'bc_v32_posts';
 const STORAGE_LOGS = 'bc_v32_logs';
 const STORAGE_SESSION = 'bc_v32_session';
 
+const EXPIRY_OPTIONS = [
+  { label: '1 Hour', ms: 1 * 3600 * 1000 },
+  { label: '4 Hours', ms: 4 * 3600 * 1000 },
+  { label: '8 Hours', ms: 8 * 3600 * 1000 },
+  { label: '12 Hours', ms: 12 * 3600 * 1000 },
+  { label: '24 Hours', ms: 24 * 3600 * 1000 },
+  { label: '48 Hours', ms: 48 * 3600 * 1000 },
+  { label: '7 Days', ms: 7 * 24 * 3600 * 1000 },
+  { label: 'Never Expire', ms: 0 },
+];
+
 const DEFAULT_USERS = [
   {
     username: 'hussienh',
@@ -56,7 +67,7 @@ const DEFAULT_POSTS = [
     rtgsDirection: 'Incoming',
     bankName: 'Abay Bank S.C',
     author: 'hussienh',
-    body: 'From:Abay Bank S.C\nAmount: 1,000,000.00\nBranch: Arsi Negele\nContact:  0911223344\nManager: Hussien Hirpo Boke',
+    body: 'From:Abay Bank S.C\nAmount: 1,000,000.00\nBranch: Arsi Negele\nContact: 0911223344\nManager: Hussien Hirpo Boke',
     createdAt: Date.now() - 1800 * 1000,
     expiresAt: Date.now() + 24 * 3600 * 1000,
     reactions: { like: [], love: [] },
@@ -110,6 +121,13 @@ export default function App() {
   const [rtgsSubtype, setRtgsSubtype] = useState('Incoming Rtgs');
   const [selectedBank, setSelectedBank] = useState('Abay Bank S.C');
   const [rtgsAmount, setRtgsAmount] = useState('1,000.00');
+  const [rtgsExpiryMs, setRtgsExpiryMs] = useState(24 * 3600 * 1000);
+  const [nowTick, setNowTick] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowTick(Date.now()), 30000);
+    return () => clearInterval(timer);
+  }, []);
 
   useEffect(() => localStorage.setItem(STORAGE_USERS, JSON.stringify(users)), [users]);
   useEffect(() => localStorage.setItem(STORAGE_POSTS, JSON.stringify(posts)), [posts]);
@@ -160,9 +178,15 @@ export default function App() {
     }
   }, [currentUser, isSuperAdmin, activeTab, postType]);
 
+  const isPostExpired = (p) => Boolean(p.expiresAt && p.expiresAt <= nowTick);
+
+  const expiredRtgsPosts = useMemo(
+    () => posts.filter((p) => p.type === 'Rtgs' && isPostExpired(p)),
+    [posts, nowTick]
+  );
+
   const visiblePostsForCurrentTab = useMemo(() => {
-    const now = Date.now();
-    const isActive = (p) => !p.expiresAt || p.expiresAt > now;
+    const isActive = (p) => !isPostExpired(p);
 
     if (activeTab === 'feed') {
       return posts.filter(
@@ -180,7 +204,7 @@ export default function App() {
       );
     }
     return [];
-  }, [posts, activeTab]);
+  }, [posts, activeTab, nowTick]);
 
   useEffect(() => {
     if (!currentUser?.username || visiblePostsForCurrentTab.length === 0) return;
@@ -293,8 +317,16 @@ export default function App() {
 
     if (!finalBody) return;
 
+    const createdAt = Date.now();
+    const expiresAt =
+      effectiveType === 'Rtgs'
+        ? rtgsExpiryMs > 0
+          ? createdAt + rtgsExpiryMs
+          : null
+        : createdAt + 7 * 24 * 3600 * 1000;
+
     const newPost = {
-      id: `p-${Date.now()}`,
+      id: `p-${createdAt}`,
       type: effectiveType,
       subject: cleanSubject,
       rtgsDirection,
@@ -302,8 +334,8 @@ export default function App() {
       amount: effectiveType === 'Rtgs' ? rtgsAmount : '',
       author: currentUser.username,
       body: finalBody,
-      createdAt: Date.now(),
-      expiresAt: Date.now() + 7 * 24 * 3600 * 1000,
+      createdAt,
+      expiresAt,
       reactions: { like: [], love: [] },
       replies: [],
       viewers: [currentUser.username],
@@ -428,17 +460,25 @@ export default function App() {
 
   const handleCreateUser = (userObj) => {
     if (!isSuperAdmin) return;
+    const cleanUsername = String(userObj.username || '').trim().toLowerCase();
+    const effectiveRole =
+      cleanUsername === 'hussienh'
+        ? 'super_admin'
+        : userObj.role === 'super_admin'
+          ? 'super_admin'
+          : 'user';
+
     const cleanUser = {
       ...userObj,
-      username: String(userObj.username || '').trim().toLowerCase(),
+      username: cleanUsername,
       password: String(userObj.password || '').trim(),
-      role: userObj.role || 'user',
+      role: effectiveRole,
     };
     setUsers((prev) => [
       ...prev.filter((u) => u.username.toLowerCase() !== cleanUser.username),
       cleanUser,
     ]);
-    addLog('CREATE_USER', `Created @${cleanUser.username} (${cleanUser.branch})`);
+    addLog('CREATE_USER', `Saved @${cleanUser.username} (${effectiveRole})`);
     upsertUserToSupabase(cleanUser);
   };
 
@@ -492,8 +532,7 @@ export default function App() {
     );
   }
 
-  const now = Date.now();
-  const activePosts = posts.filter((p) => !p.expiresAt || p.expiresAt > now);
+  const activePosts = posts.filter((p) => !isPostExpired(p));
   const incomingActive = activePosts.filter(
     (p) => p.type === 'Rtgs' && p.rtgsDirection === 'Incoming'
   );
@@ -518,21 +557,27 @@ export default function App() {
       <main className="mx-auto max-w-2xl px-4 py-4 space-y-4">
         {activeTab === 'dash' && isSuperAdmin && (
           <section className="space-y-4">
-            <div className="grid grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-4 gap-2">
               <div className="rounded-2xl border border-slate-200 bg-white p-3">
                 <div className="text-[11px] text-slate-500">Feed</div>
                 <div className="text-xl font-extrabold text-[#26399A]">{feedActive.length}</div>
               </div>
               <div className="rounded-2xl border border-slate-200 bg-white p-3">
-                <div className="text-[11px] text-slate-500">Incoming Rtgs</div>
+                <div className="text-[11px] text-slate-500">Incoming</div>
                 <div className="text-xl font-extrabold text-emerald-700">
                   {incomingActive.length}
                 </div>
               </div>
               <div className="rounded-2xl border border-slate-200 bg-white p-3">
-                <div className="text-[11px] text-slate-500">Outgoing Rtgs</div>
+                <div className="text-[11px] text-slate-500">Outgoing</div>
                 <div className="text-xl font-extrabold text-red-600">
                   {outgoingActive.length}
+                </div>
+              </div>
+              <div className="rounded-2xl border border-amber-300 bg-amber-50/70 p-3">
+                <div className="text-[11px] text-amber-800">Expired RTGS</div>
+                <div className="text-xl font-extrabold text-amber-900">
+                  {expiredRtgsPosts.length}
                 </div>
               </div>
             </div>
@@ -564,6 +609,38 @@ export default function App() {
                   </div>
                 ))}
               </div>
+            </div>
+
+            <div className="rounded-2xl border border-amber-300 bg-white p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="text-xs font-bold text-amber-900">
+                  Expired RTGS Tracker (Super Admin Only)
+                </div>
+                <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-900">
+                  {expiredRtgsPosts.length}
+                </span>
+              </div>
+              {expiredRtgsPosts.length === 0 ? (
+                <div className="text-xs text-slate-500">No expired RTGS posts right now.</div>
+              ) : (
+                <div className="space-y-3">
+                  {expiredRtgsPosts.map((post) => (
+                    <PostCardWithEngagement
+                      key={post.id}
+                      post={post}
+                      currentUser={currentUser}
+                      isSuperAdmin={isSuperAdmin}
+                      onToggleReaction={handleToggleReaction}
+                      onClearAllReactions={handleClearAllReactions}
+                      onAddReply={handleAddReply}
+                      onEditPost={handleEditPost}
+                      onDeletePost={handleDeletePost}
+                      onEditReply={handleEditReply}
+                      onDeleteReply={handleDeleteReply}
+                    />
+                  ))}
+                </div>
+              )}
             </div>
           </section>
         )}
@@ -625,15 +702,33 @@ export default function App() {
               </div>
 
               {effectivePostType === 'Rtgs' ? (
-                <RtgsComposer
-                  rtgsSubtype={rtgsSubtype}
-                  onChangeSubtype={setRtgsSubtype}
-                  selectedBank={selectedBank}
-                  onChangeBank={setSelectedBank}
-                  amount={rtgsAmount}
-                  onChangeAmount={setRtgsAmount}
-                  userProfile={currentUser}
-                />
+                <div className="space-y-3">
+                  <RtgsComposer
+                    rtgsSubtype={rtgsSubtype}
+                    onChangeSubtype={setRtgsSubtype}
+                    selectedBank={selectedBank}
+                    onChangeBank={setSelectedBank}
+                    amount={rtgsAmount}
+                    onChangeAmount={setRtgsAmount}
+                    userProfile={currentUser}
+                  />
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Expire After
+                    </label>
+                    <select
+                      value={rtgsExpiryMs}
+                      onChange={(e) => setRtgsExpiryMs(Number(e.target.value))}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm"
+                    >
+                      {EXPIRY_OPTIONS.map((opt) => (
+                        <option key={opt.label} value={opt.ms}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
               ) : (
                 <div className="space-y-3">
                   {isAnnouncementComposer && (
