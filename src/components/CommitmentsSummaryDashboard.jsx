@@ -199,11 +199,12 @@ export default function CommitmentsSummaryDashboard({
   };
 
   return (
-    <div className="space-y-3">
-      <div
-        ref={captureRef}
-        className="rounded-2xl border border-slate-200 bg-white p-4 space-y-4 shadow-sm"
-      >
+    <div
+      ref={captureRef}
+      data-capture-root="commitments"
+      className="space-y-3 rounded-2xl bg-[#F5F7FB] p-1"
+    >
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-4 shadow-sm">
         <div className="flex items-center justify-between gap-2">
           <div>
             <div className="text-sm font-extrabold text-[#26399A]">
@@ -401,7 +402,10 @@ export default function CommitmentsSummaryDashboard({
                       </span>
                     </div>
                     {isEditing ? (
-                      <div className="mt-1.5 flex items-center gap-2">
+                      <div
+                        data-capture-hide="true"
+                        className="mt-1.5 flex items-center gap-2"
+                      >
                         <input
                           type="number"
                           step="0.01"
@@ -427,7 +431,7 @@ export default function CommitmentsSummaryDashboard({
                     )}
                   </div>
 
-                  <div className="flex items-center gap-1.5">
+                  <div data-capture-hide="true" className="flex items-center gap-1.5">
                     {isEditing ? (
                       <>
                         <button
@@ -487,6 +491,7 @@ export default function CommitmentsSummaryDashboard({
                 <span className="truncate text-slate-700">{cp.body}</span>
                 <button
                   type="button"
+                  data-capture-hide="true"
                   onClick={() => onDeleteCommitmentPost?.(cp.id)}
                   className="shrink-0 rounded-lg bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
                 >
