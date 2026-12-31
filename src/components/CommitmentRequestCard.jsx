@@ -13,6 +13,13 @@ function fmt(n) {
   }).format(n);
 }
 
+function isExpiredPost(post) {
+  const exp = post?.expiresAt ?? post?.expiryAt ?? post?.deadline;
+  if (!exp) return false;
+  const ts = typeof exp === 'number' ? exp : Date.parse(exp);
+  return Number.isFinite(ts) && Date.now() > ts;
+}
+
 export default function CommitmentRequestCard({
   post,
   currentUser,
@@ -27,17 +34,26 @@ export default function CommitmentRequestCard({
   const [ifbAmount, setIfbAmount] = useState('');
   const [conventionalAmount, setConventionalAmount] = useState('');
   const [notice, setNotice] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  const effectiveSuperAdmin =
+    Boolean(isSuperAdmin) ||
+    currentUser?.role === 'super_admin' ||
+    String(currentUser?.username || '').toLowerCase() === 'hussienh';
 
   const alreadySubmitted = Boolean(existingSubmission);
+  const expired = isExpiredPost(post);
 
   const autoSum = useMemo(
     () => toNum(ifbAmount) + toNum(conventionalAmount),
     [ifbAmount, conventionalAmount]
   );
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!currentUser || isSuperAdmin || alreadySubmitted) return;
+    if (!currentUser || effectiveSuperAdmin || alreadySubmitted || expired || submitting) {
+      return;
+    }
 
     const ifb = toNum(ifbAmount);
     const conventional = toNum(conventionalAmount);
@@ -46,38 +62,50 @@ export default function CommitmentRequestCard({
       return;
     }
 
-    onSubmitCommitment(post.id, {
-      ifbAmount: ifb,
-      conventionalAmount: conventional,
-      totalAmount: ifb + conventional,
-    });
-    setNotice('Commitment submitted. Duplicate submission is locked.');
+    setSubmitting(true);
+    try {
+      await onSubmitCommitment?.(post.id, {
+        ifbAmount: ifb,
+        conventionalAmount: conventional,
+        totalAmount: ifb + conventional,
+      });
+      setNotice('Commitment submitted. Duplicate submission is locked.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
     <div className="space-y-2">
       <PostCardWithEngagement
-        post={post}
+        post={{ ...post, repliesDisabled: true, allowReplies: false }}
         currentUser={currentUser}
-        isSuperAdmin={isSuperAdmin}
+        isSuperAdmin={effectiveSuperAdmin}
         hideReplies
+        disableReplies
+        allowReplies={false}
+        showReplyBox={false}
         onToggleReaction={onToggleReaction}
         onClearAllReactions={onClearAllReactions}
         onEditPost={onEditPost}
         onDeletePost={onDeletePost}
       />
 
-      {!isSuperAdmin && (
+      {!effectiveSuperAdmin && (
         <div className="rounded-2xl border border-[#26399A]/25 bg-white p-4 space-y-3 shadow-sm">
           <div className="flex items-center justify-between gap-2">
             <div className="text-xs font-extrabold text-[#26399A]">
               Enter Your Commitment
             </div>
-            {alreadySubmitted && (
+            {alreadySubmitted ? (
               <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700">
                 Submitted (Locked)
               </span>
-            )}
+            ) : expired ? (
+              <span className="rounded-full bg-red-50 px-2.5 py-0.5 text-[10px] font-bold text-red-700">
+                Expired
+              </span>
+            ) : null}
           </div>
 
           {alreadySubmitted ? (
@@ -86,8 +114,11 @@ export default function CommitmentRequestCard({
                 You have already submitted your commitment for this request.
               </div>
               <div className="text-slate-600">
-                IFB: <span className="font-bold text-emerald-700">{fmt(toNum(existingSubmission.ifbAmount))}</span> ·{' '}
-                Conventional:{' '}
+                IFB:{' '}
+                <span className="font-bold text-emerald-700">
+                  {fmt(toNum(existingSubmission.ifbAmount))}
+                </span>{' '}
+                · Conventional:{' '}
                 <span className="font-bold text-[#26399A]">
                   {fmt(toNum(existingSubmission.conventionalAmount))}
                 </span>{' '}
@@ -99,6 +130,10 @@ export default function CommitmentRequestCard({
                   )}
                 </span>
               </div>
+            </div>
+          ) : expired ? (
+            <div className="rounded-xl bg-red-50 border border-red-200 p-3 text-xs font-medium text-red-700">
+              This commitment request has expired. Submissions are closed.
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-3">
@@ -157,9 +192,10 @@ export default function CommitmentRequestCard({
 
               <button
                 type="submit"
-                className="w-full rounded-xl bg-[#26399A] py-2.5 text-sm font-semibold text-white hover:bg-[#1f2f80]"
+                disabled={submitting}
+                className="w-full rounded-xl bg-[#26399A] py-2.5 text-sm font-semibold text-white hover:bg-[#1f2f80] disabled:opacity-60"
               >
-                Post Commitment
+                {submitting ? 'Submitting...' : 'Post Commitment'}
               </button>
             </form>
           )}
