@@ -229,6 +229,16 @@ export default function App() {
 
   const screenshotGuardEnabled = Boolean(currentUser && !isSuperAdmin);
 
+  // Sync Android FLAG_SECURE with current session (default protected when logged out)
+  useEffect(() => {
+    const shouldProtect = !currentUser || !isSuperAdmin;
+    try {
+      window.AndroidSecurity?.setFlagSecure?.(shouldProtect);
+    } catch {
+      // Outside Android native wrapper
+    }
+  }, [currentUser, isSuperAdmin]);
+
   useEffect(() => {
     if (!currentUser) return;
     if (!isSuperAdmin && (activeTab === 'dash' || activeTab === 'admin')) {
