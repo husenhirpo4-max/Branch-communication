@@ -124,6 +124,19 @@ export default function App() {
   const [rtgsExpiryMs, setRtgsExpiryMs] = useState(24 * 3600 * 1000);
   const [nowTick, setNowTick] = useState(() => Date.now());
 
+  const [profileFullName, setProfileFullName] = useState('');
+  const [profileContact, setProfileContact] = useState('');
+  const [profileBranch, setProfileBranch] = useState('Arsi Negele');
+  const [profileSavedMsg, setProfileSavedMsg] = useState('');
+
+  useEffect(() => {
+    if (!currentUser) return;
+    setProfileFullName(currentUser.fullName || '');
+    setProfileContact(currentUser.contact || '');
+    setProfileBranch(currentUser.branch || 'Arsi Negele');
+    setProfileSavedMsg('');
+  }, [currentUser?.username, currentUser?.fullName, currentUser?.contact, currentUser?.branch]);
+
   useEffect(() => {
     const timer = setInterval(() => setNowTick(Date.now()), 30000);
     return () => clearInterval(timer);
@@ -252,6 +265,28 @@ export default function App() {
     setCurrentUser(found);
     setPostType('Rtgs');
     setActiveTab('feed');
+  };
+
+  const handleSaveProfile = (e) => {
+    e.preventDefault();
+    if (!currentUser) return;
+    const updatedUser = {
+      ...currentUser,
+      fullName: profileFullName.trim() || currentUser.username,
+      contact: profileContact.trim(),
+      branch: profileBranch.trim() || 'Arsi Negele',
+    };
+    setCurrentUser(updatedUser);
+    setUsers((prev) =>
+      prev.map((u) =>
+        u.username.toLowerCase() === updatedUser.username.toLowerCase()
+          ? { ...u, ...updatedUser }
+          : u
+      )
+    );
+    upsertUserToSupabase(updatedUser);
+    addLog('UPDATE_PROFILE', `Updated profile for @${updatedUser.username}`);
+    setProfileSavedMsg('Profile updated.');
   };
 
   const handleGenerateAnnouncement = async () => {
@@ -822,15 +857,76 @@ export default function App() {
         )}
 
         {activeTab === 'profile' && (
-          <section className="rounded-2xl border border-slate-200 bg-white p-4 space-y-2 text-sm">
-            <div className="text-base font-bold text-[#26399A]">
-              {currentUser.fullName || currentUser.username}
+          <section className="rounded-2xl border border-slate-200 bg-white p-4 space-y-4">
+            <div>
+              <div className="text-base font-bold text-[#26399A]">
+                {currentUser.fullName || currentUser.username}
+              </div>
+              <div className="text-xs text-slate-500">
+                @{currentUser.username} · {currentUser.role}
+              </div>
             </div>
-            <div className="text-xs text-slate-600">
-              @{currentUser.username} · {currentUser.role}
-            </div>
-            <div className="text-xs text-slate-700">Branch: {currentUser.branch || 'Arsi Negele'}</div>
-            <div className="text-xs text-slate-700">Contact: {currentUser.contact || 'N/A'}</div>
+
+            {profileSavedMsg && (
+              <div className="rounded-xl bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-700">
+                {profileSavedMsg}
+              </div>
+            )}
+
+            <form onSubmit={handleSaveProfile} className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Full Name
+                </label>
+                <input
+                  value={profileFullName}
+                  onChange={(e) => {
+                    setProfileFullName(e.target.value);
+                    setProfileSavedMsg('');
+                  }}
+                  placeholder="Enter your full name"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-base text-slate-900"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Contact
+                </label>
+                <input
+                  type="tel"
+                  value={profileContact}
+                  onChange={(e) => {
+                    setProfileContact(e.target.value);
+                    setProfileSavedMsg('');
+                  }}
+                  placeholder="e.g., 0911223344"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-base text-slate-900"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Branch Name
+                </label>
+                <input
+                  value={profileBranch}
+                  onChange={(e) => {
+                    setProfileBranch(e.target.value);
+                    setProfileSavedMsg('');
+                  }}
+                  placeholder="e.g., Arsi Negele"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-base text-slate-900"
+                />
+              </div>
+
+              <button
+                type="submit"
+                className="w-full rounded-xl bg-[#26399A] py-2.5 text-sm font-semibold text-white hover:bg-[#1f2f80]"
+              >
+                Save Profile
+              </button>
+            </form>
           </section>
         )}
       </main>
