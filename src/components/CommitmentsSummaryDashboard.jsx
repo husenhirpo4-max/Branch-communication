@@ -27,14 +27,54 @@ async function exportElementToGallery(element, filename = 'commitments-summary.p
     requestAnimationFrame(() => requestAnimationFrame(resolve))
   );
 
+  // Measure full unclipped dimensions (including horizontally scrolled table columns)
+  const scrollWrappers = Array.from(element.querySelectorAll('[data-capture-scroll="true"]'));
+  const maxScrollWidth = scrollWrappers.reduce((max, wrap) => {
+    const table = wrap.querySelector('table');
+    const w = Math.max(wrap.scrollWidth || 0, table?.scrollWidth || 0);
+    return Math.max(max, w);
+  }, 0);
+
+  const baseRect = element.getBoundingClientRect();
+  const fullWidth = Math.max(
+    Math.ceil(element.scrollWidth || 0),
+    Math.ceil(baseRect.width || 0),
+    Math.ceil(maxScrollWidth + 32)
+  );
+  const fullHeight = Math.ceil(element.scrollHeight || baseRect.height || 0);
+
   const blob = await toBlob(element, {
     cacheBust: true,
     pixelRatio: 3,
     backgroundColor: '#ffffff',
+    width: fullWidth,
+    height: fullHeight,
     filter: (node) => node?.dataset?.captureHide !== 'true',
     style: {
+      width: `${fullWidth}px`,
+      maxWidth: 'none',
+      height: `${fullHeight}px`,
       maxHeight: 'none',
       overflow: 'visible',
+    },
+    onClone: (clonedDoc) => {
+      const clonedRoot = clonedDoc.querySelector('[data-capture-root="commitments"]');
+      if (clonedRoot) {
+        clonedRoot.style.width = `${fullWidth}px`;
+        clonedRoot.style.maxWidth = 'none';
+        clonedRoot.style.overflow = 'visible';
+      }
+      clonedDoc.querySelectorAll('[data-capture-scroll="true"]').forEach((wrap) => {
+        wrap.style.overflow = 'visible';
+        wrap.style.overflowX = 'visible';
+        wrap.style.maxWidth = 'none';
+        wrap.style.width = '100%';
+        const table = wrap.querySelector('table');
+        if (table) {
+          table.style.width = '100%';
+          table.style.minWidth = `${Math.max(fullWidth - 32, 520)}px`;
+        }
+      });
     },
   });
 
@@ -199,12 +239,13 @@ export default function CommitmentsSummaryDashboard({
   };
 
   return (
-    <div
-      ref={captureRef}
-      data-capture-root="commitments"
-      className="space-y-3 rounded-2xl bg-[#F5F7FB] p-1"
-    >
-      <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-4 shadow-sm">
+    <div className="space-y-3">
+      {/* Only this card is exported by the Camera icon */}
+      <div
+        ref={captureRef}
+        data-capture-root="commitments"
+        className="rounded-2xl border border-slate-200 bg-white p-4 space-y-4 shadow-sm"
+      >
         <div className="flex items-center justify-between gap-2">
           <div>
             <div className="text-sm font-extrabold text-[#26399A]">
@@ -290,17 +331,22 @@ export default function CommitmentsSummaryDashboard({
           </div>
         </div>
 
-        <div className="overflow-x-auto rounded-xl border border-slate-200">
-          <table className="w-full text-left text-xs border-collapse">
+        <div
+          data-capture-scroll="true"
+          className="overflow-x-auto rounded-xl border border-slate-200"
+        >
+          <table className="w-full min-w-[460px] text-left text-xs border-collapse">
             <thead className="bg-[#26399A] text-white">
               <tr>
-                <th className="px-2.5 py-2 font-bold">S.No</th>
-                <th className="px-2.5 py-2 font-bold">
+                <th className="px-2.5 py-2 font-bold whitespace-nowrap">S.No</th>
+                <th className="px-2.5 py-2 font-bold whitespace-nowrap">
                   {groupBy === 'branch' ? 'Branch' : 'User'}
                 </th>
-                <th className="px-2.5 py-2 font-bold text-right">IFB</th>
-                <th className="px-2.5 py-2 font-bold text-right">Conventional</th>
-                <th className="px-2.5 py-2 font-bold text-right">Total</th>
+                <th className="px-2.5 py-2 font-bold text-right whitespace-nowrap">IFB</th>
+                <th className="px-2.5 py-2 font-bold text-right whitespace-nowrap">
+                  Conventional
+                </th>
+                <th className="px-2.5 py-2 font-bold text-right whitespace-nowrap">Total</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -314,15 +360,19 @@ export default function CommitmentsSummaryDashboard({
                 ) : (
                   branchRows.map((row, idx) => (
                     <tr key={row.branch} className="hover:bg-slate-50">
-                      <td className="px-2.5 py-2 font-semibold text-slate-500">{idx + 1}</td>
-                      <td className="px-2.5 py-2 font-bold text-slate-900">{row.branch}</td>
-                      <td className="px-2.5 py-2 text-right font-semibold text-emerald-700">
+                      <td className="px-2.5 py-2 font-semibold text-slate-500 whitespace-nowrap">
+                        {idx + 1}
+                      </td>
+                      <td className="px-2.5 py-2 font-bold text-slate-900 whitespace-nowrap">
+                        {row.branch}
+                      </td>
+                      <td className="px-2.5 py-2 text-right font-semibold text-emerald-700 whitespace-nowrap">
                         {formatMoney(row.ifb)}
                       </td>
-                      <td className="px-2.5 py-2 text-right font-semibold text-[#26399A]">
+                      <td className="px-2.5 py-2 text-right font-semibold text-[#26399A] whitespace-nowrap">
                         {formatMoney(row.conventional)}
                       </td>
-                      <td className="px-2.5 py-2 text-right font-extrabold text-[#E65100]">
+                      <td className="px-2.5 py-2 text-right font-extrabold text-[#E65100] whitespace-nowrap">
                         {formatMoney(row.total)}
                       </td>
                     </tr>
@@ -337,18 +387,20 @@ export default function CommitmentsSummaryDashboard({
               ) : (
                 userRows.map((row, idx) => (
                   <tr key={row.username} className="hover:bg-slate-50">
-                    <td className="px-2.5 py-2 font-semibold text-slate-500">{idx + 1}</td>
-                    <td className="px-2.5 py-2 font-bold text-slate-900">
+                    <td className="px-2.5 py-2 font-semibold text-slate-500 whitespace-nowrap">
+                      {idx + 1}
+                    </td>
+                    <td className="px-2.5 py-2 font-bold text-slate-900 whitespace-nowrap">
                       {row.label}{' '}
                       <span className="font-normal text-slate-400">@{row.username}</span>
                     </td>
-                    <td className="px-2.5 py-2 text-right font-semibold text-emerald-700">
+                    <td className="px-2.5 py-2 text-right font-semibold text-emerald-700 whitespace-nowrap">
                       {formatMoney(row.ifb)}
                     </td>
-                    <td className="px-2.5 py-2 text-right font-semibold text-[#26399A]">
+                    <td className="px-2.5 py-2 text-right font-semibold text-[#26399A] whitespace-nowrap">
                       {formatMoney(row.conventional)}
                     </td>
-                    <td className="px-2.5 py-2 text-right font-extrabold text-[#E65100]">
+                    <td className="px-2.5 py-2 text-right font-extrabold text-[#E65100] whitespace-nowrap">
                       {formatMoney(row.total)}
                     </td>
                   </tr>
@@ -357,16 +409,16 @@ export default function CommitmentsSummaryDashboard({
             </tbody>
             <tfoot className="bg-slate-100 font-extrabold text-slate-900">
               <tr>
-                <td className="px-2.5 py-2" colSpan={2}>
+                <td className="px-2.5 py-2 whitespace-nowrap" colSpan={2}>
                   Total
                 </td>
-                <td className="px-2.5 py-2 text-right text-emerald-700">
+                <td className="px-2.5 py-2 text-right text-emerald-700 whitespace-nowrap">
                   {formatMoney(totals.ifb)}
                 </td>
-                <td className="px-2.5 py-2 text-right text-[#26399A]">
+                <td className="px-2.5 py-2 text-right text-[#26399A] whitespace-nowrap">
                   {formatMoney(totals.conventional)}
                 </td>
-                <td className="px-2.5 py-2 text-right text-[#E65100]">
+                <td className="px-2.5 py-2 text-right text-[#E65100] whitespace-nowrap">
                   {formatMoney(totals.grandTotal)}
                 </td>
               </tr>
@@ -375,7 +427,7 @@ export default function CommitmentsSummaryDashboard({
         </div>
       </div>
 
-      {/* Super Admin Amend / Delete Controls for Submissions & Requests */}
+      {/* Super Admin Amend / Delete Controls (excluded from export) */}
       <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
         <div className="text-xs font-extrabold text-[#26399A]">
           Manage Submissions (Amend / Delete)
@@ -402,10 +454,7 @@ export default function CommitmentsSummaryDashboard({
                       </span>
                     </div>
                     {isEditing ? (
-                      <div
-                        data-capture-hide="true"
-                        className="mt-1.5 flex items-center gap-2"
-                      >
+                      <div className="mt-1.5 flex items-center gap-2">
                         <input
                           type="number"
                           step="0.01"
@@ -431,7 +480,7 @@ export default function CommitmentsSummaryDashboard({
                     )}
                   </div>
 
-                  <div data-capture-hide="true" className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5">
                     {isEditing ? (
                       <>
                         <button
@@ -491,7 +540,6 @@ export default function CommitmentsSummaryDashboard({
                 <span className="truncate text-slate-700">{cp.body}</span>
                 <button
                   type="button"
-                  data-capture-hide="true"
                   onClick={() => onDeleteCommitmentPost?.(cp.id)}
                   className="shrink-0 rounded-lg bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
                 >
