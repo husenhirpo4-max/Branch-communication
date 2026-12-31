@@ -1,9 +1,10 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
+import { Camera, Pencil, Trash2, Check, X } from 'lucide-react';
 
 function parseAmount(value) {
   const cleaned = String(value ?? '').replace(/,/g, '').trim();
   const num = Number(cleaned);
-  return Number.isFinite(num) ? num : 0;
+  return Number.isFinite(num) && num >= 0 ? num : 0;
 }
 
 function formatMoney(value) {
@@ -13,218 +14,465 @@ function formatMoney(value) {
   }).format(Number(value) || 0);
 }
 
+async function captureElementAsPng(el, filename = 'commitments-summary.png') {
+  if (!el) return;
+  const rect = el.getBoundingClientRect();
+  const width = Math.ceil(el.scrollWidth || rect.width);
+  const height = Math.ceil(el.scrollHeight || rect.height);
+  const scale = 3;
+
+  const clone = el.cloneNode(true);
+  clone.style.width = `${width}px`;
+  clone.style.maxWidth = 'none';
+  clone.style.background = '#ffffff';
+
+  // Hide action buttons inside the exported image for a clean report capture
+  clone.querySelectorAll('[data-capture-hide="true"]').forEach((node) => {
+    node.style.display = 'none';
+  });
+
+  const serialized = new XMLSerializer().serializeToString(clone);
+  const svg = `
+    <svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">
+      <foreignObject width="100%" height="100%">
+        <div xmlns="http://www.w3.org/1999/xhtml">${serialized}</div>
+      </foreignObject>
+    </svg>
+  `;
+
+  const svgBlob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
+  const url = URL.createObjectURL(svgBlob);
+
+  try {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    await new Promise((resolve, reject) => {
+      img.onload = resolve;
+      img.onerror = reject;
+      img.src = url;
+    });
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width * scale;
+    canvas.height = height * scale;
+    const ctx = canvas.getContext('2d');
+    ctx.scale(scale, scale);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, width, height);
+    ctx.drawImage(img, 0, 0, width, height);
+
+    const pngUrl = canvas.toDataURL('image/png');
+    const a = document.createElement('a');
+    a.href = pngUrl;
+    a.download = filename;
+    a.click();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 export default function CommitmentsSummaryDashboard({
   commitmentPosts = [],
   submissions = [],
   users = [],
+  onUpdateSubmission,
+  onDeleteSubmission,
+  onDeleteCommitmentPost,
 }) {
-  const summary = useMemo(() => {
-    const userMap = new Map(
-      users.map((u) => [String(u.username || '').toLowerCase(), u])
-    );
+  const captureRef = useRef(null);
+  const [groupBy, setGroupBy] = useState('branch'); // 'branch' | 'user'
+  const [editingId, setEditingId] = useState(null);
+  const [editIfb, setEditIfb] = useState('');
+  const [editConv, setEditConv] = useState('');
+  const [capturing, setCapturing] = useState(false);
 
-    let totalIfb = 0;
-    let totalConventional = 0;
-    const byRequest = new Map();
-    const byUser = new Map();
+  const userMap = useMemo(
+    () => new Map(users.map((u) => [String(u.username || '').toLowerCase(), u])),
+    [users]
+  );
 
-    for (const post of commitmentPosts) {
-      byRequest.set(post.id, {
-        post,
-        ifb: 0,
-        conventional: 0,
-        total: 0,
-        count: 0,
-        entries: [],
-      });
+  const totals = useMemo(() => {
+    let ifb = 0;
+    let conventional = 0;
+    for (const s of submissions) {
+      ifb += parseAmount(s.ifbAmount);
+      conventional += parseAmount(s.conventionalAmount);
     }
-
-    for (const sub of submissions) {
-      const ifb = parseAmount(sub.ifbAmount);
-      const conventional = parseAmount(sub.conventionalAmount);
-      const total = ifb + conventional;
-
-      totalIfb += ifb;
-      totalConventional += conventional;
-
-      const keyUser = String(sub.username || '').toLowerCase();
-      const profile = userMap.get(keyUser);
-      const branch = sub.branch || profile?.branch || 'Unassigned';
-      const fullName = sub.fullName || profile?.fullName || sub.username;
-
-      if (!byRequest.has(sub.postId)) {
-        byRequest.set(sub.postId, {
-          post: { id: sub.postId, body: 'Commitment Request' },
-          ifb: 0,
-          conventional: 0,
-          total: 0,
-          count: 0,
-          entries: [],
-        });
-      }
-      const reqBucket = byRequest.get(sub.postId);
-      reqBucket.ifb += ifb;
-      reqBucket.conventional += conventional;
-      reqBucket.total += total;
-      reqBucket.count += 1;
-      reqBucket.entries.push({ ...sub, ifb, conventional, total, fullName, branch });
-
-      const userBucket = byUser.get(keyUser) || {
-        username: sub.username,
-        fullName,
-        branch,
-        ifb: 0,
-        conventional: 0,
-        total: 0,
-        count: 0,
-      };
-      userBucket.ifb += ifb;
-      userBucket.conventional += conventional;
-      userBucket.total += total;
-      userBucket.count += 1;
-      byUser.set(keyUser, userBucket);
-    }
-
-    const nonAdminUsers = users.filter(
+    const nonAdmin = users.filter(
       (u) => u.role !== 'super_admin' && String(u.username).toLowerCase() !== 'hussienh'
     );
-    const submittedUsernames = new Set(
+    const submittedUsers = new Set(
       submissions.map((s) => String(s.username || '').toLowerCase())
     );
-    const participationRate =
-      nonAdminUsers.length > 0
-        ? Math.round((submittedUsernames.size / nonAdminUsers.length) * 100)
-        : 100;
+    const coverage =
+      nonAdmin.length > 0 ? Math.round((submittedUsers.size / nonAdmin.length) * 100) : 100;
 
     return {
-      totalIfb,
-      totalConventional,
-      grandTotal: totalIfb + totalConventional,
-      submissionCount: submissions.length,
-      participationRate,
-      submittedUserCount: submittedUsernames.size,
-      totalStaffCount: nonAdminUsers.length,
-      requestRows: Array.from(byRequest.values()),
-      userRows: Array.from(byUser.values()).sort((a, b) => b.total - a.total),
+      ifb,
+      conventional,
+      grandTotal: ifb + conventional,
+      coverage,
+      submittedCount: submittedUsers.size,
+      totalStaff: nonAdmin.length,
     };
-  }, [commitmentPosts, submissions, users]);
+  }, [submissions, users]);
+
+  const branchRows = useMemo(() => {
+    const map = new Map();
+    for (const s of submissions) {
+      const profile = userMap.get(String(s.username || '').toLowerCase());
+      const branch = (s.branch || profile?.branch || 'Unassigned').trim();
+      const key = branch.toLowerCase();
+      const ifb = parseAmount(s.ifbAmount);
+      const conventional = parseAmount(s.conventionalAmount);
+      const curr = map.get(key) || { branch, ifb: 0, conventional: 0, total: 0 };
+      curr.ifb += ifb;
+      curr.conventional += conventional;
+      curr.total += ifb + conventional;
+      map.set(key, curr);
+    }
+    return Array.from(map.values()).sort((a, b) => b.total - a.total);
+  }, [submissions, userMap]);
+
+  const userRows = useMemo(() => {
+    const map = new Map();
+    for (const s of submissions) {
+      const key = String(s.username || '').toLowerCase();
+      const profile = userMap.get(key);
+      const label = s.fullName || profile?.fullName || s.username;
+      const ifb = parseAmount(s.ifbAmount);
+      const conventional = parseAmount(s.conventionalAmount);
+      const curr = map.get(key) || {
+        id: s.id,
+        username: s.username,
+        label,
+        ifb: 0,
+        conventional: 0,
+        total: 0,
+      };
+      curr.ifb += ifb;
+      curr.conventional += conventional;
+      curr.total += ifb + conventional;
+      map.set(key, curr);
+    }
+    return Array.from(map.values()).sort((a, b) => b.total - a.total);
+  }, [submissions, userMap]);
+
+  const startEdit = (sub) => {
+    setEditingId(sub.id);
+    setEditIfb(String(parseAmount(sub.ifbAmount)));
+    setEditConv(String(parseAmount(sub.conventionalAmount)));
+  };
+
+  const saveEdit = (sub) => {
+    const ifb = parseAmount(editIfb);
+    const conventional = parseAmount(editConv);
+    onUpdateSubmission?.(sub.id, {
+      ifbAmount: ifb,
+      conventionalAmount: conventional,
+      totalAmount: ifb + conventional,
+    });
+    setEditingId(null);
+  };
+
+  const handleCapture = async () => {
+    if (capturing) return;
+    setCapturing(true);
+    try {
+      await captureElementAsPng(
+        captureRef.current,
+        `commitments-by-${groupBy}-${Date.now()}.png`
+      );
+    } finally {
+      setCapturing(false);
+    }
+  };
 
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-4 shadow-sm">
-      <div className="flex items-center justify-between gap-2">
-        <div>
-          <div className="text-sm font-extrabold text-[#26399A]">
-            Commitments Summary Dashboard
-          </div>
-          <div className="text-[11px] text-slate-500">
-            Live roll-up of IFB & Conventional pledges from branch users
-          </div>
-        </div>
-        <span className="rounded-full bg-[#26399A]/10 px-3 py-1 text-[11px] font-bold text-[#26399A]">
-          {summary.submissionCount} Submissions
-        </span>
-      </div>
-
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-        <div className="rounded-xl border border-slate-200 bg-[#F5F7FB] p-3">
-          <div className="text-[10px] font-semibold uppercase text-slate-500">IFB Total</div>
-          <div className="text-sm font-extrabold text-emerald-700 mt-0.5">
-            {formatMoney(summary.totalIfb)}
-          </div>
-        </div>
-        <div className="rounded-xl border border-slate-200 bg-[#F5F7FB] p-3">
-          <div className="text-[10px] font-semibold uppercase text-slate-500">Conventional</div>
-          <div className="text-sm font-extrabold text-[#26399A] mt-0.5">
-            {formatMoney(summary.totalConventional)}
-          </div>
-        </div>
-        <div className="rounded-xl border border-[#E65100]/30 bg-orange-50/70 p-3">
-          <div className="text-[10px] font-semibold uppercase text-[#E65100]">Grand Total</div>
-          <div className="text-sm font-extrabold text-[#E65100] mt-0.5">
-            {formatMoney(summary.grandTotal)}
-          </div>
-        </div>
-        <div className="rounded-xl border border-slate-200 bg-[#F5F7FB] p-3">
-          <div className="text-[10px] font-semibold uppercase text-slate-500">Coverage</div>
-          <div className="text-sm font-extrabold text-slate-800 mt-0.5">
-            {summary.participationRate}% ({summary.submittedUserCount}/{summary.totalStaffCount})
-          </div>
-        </div>
-      </div>
-
-      <div className="space-y-2.5">
-        <div className="text-xs font-bold text-slate-700">By Commitment Request</div>
-        {summary.requestRows.length === 0 ? (
-          <div className="rounded-xl bg-slate-50 p-3 text-xs text-slate-500">
-            No commitment requests published yet.
-          </div>
-        ) : (
-          summary.requestRows.map((row) => (
-            <div
-              key={row.post.id}
-              className="rounded-xl border border-slate-200 p-3 space-y-2"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="text-xs font-semibold text-slate-800 whitespace-pre-line line-clamp-2">
-                  {row.post.body}
-                </div>
-                <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700">
-                  {row.count} pledges
-                </span>
-              </div>
-              <div className="grid grid-cols-3 gap-2 text-xs">
-                <div className="rounded-lg bg-emerald-50 px-2.5 py-1.5">
-                  <span className="text-[10px] text-emerald-700 block">IFB</span>
-                  <span className="font-bold text-emerald-800">{formatMoney(row.ifb)}</span>
-                </div>
-                <div className="rounded-lg bg-indigo-50 px-2.5 py-1.5">
-                  <span className="text-[10px] text-indigo-700 block">Conventional</span>
-                  <span className="font-bold text-indigo-900">
-                    {formatMoney(row.conventional)}
-                  </span>
-                </div>
-                <div className="rounded-lg bg-orange-50 px-2.5 py-1.5">
-                  <span className="text-[10px] text-[#E65100] block">Sum</span>
-                  <span className="font-extrabold text-[#E65100]">
-                    {formatMoney(row.total)}
-                  </span>
-                </div>
-              </div>
+    <div className="space-y-3">
+      <div
+        ref={captureRef}
+        className="rounded-2xl border border-slate-200 bg-white p-4 space-y-4 shadow-sm"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <div className="text-sm font-extrabold text-[#26399A]">
+              Commitments Summary Dashboard
             </div>
-          ))
-        )}
+            <div className="text-[11px] text-slate-500">
+              {groupBy === 'branch' ? 'Grouped by Branch' : 'Grouped by User'} ·{' '}
+              {submissions.length} submissions
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5" data-capture-hide="true">
+            <button
+              type="button"
+              onClick={() => setGroupBy('branch')}
+              className={`rounded-lg px-2.5 py-1.5 text-[11px] font-bold ${
+                groupBy === 'branch'
+                  ? 'bg-[#26399A] text-white'
+                  : 'bg-slate-100 text-slate-700'
+              }`}
+            >
+              By Branch
+            </button>
+            <button
+              type="button"
+              onClick={() => setGroupBy('user')}
+              className={`rounded-lg px-2.5 py-1.5 text-[11px] font-bold ${
+                groupBy === 'user'
+                  ? 'bg-[#26399A] text-white'
+                  : 'bg-slate-100 text-slate-700'
+              }`}
+            >
+              By User
+            </button>
+            <button
+              type="button"
+              onClick={handleCapture}
+              disabled={capturing}
+              title="Capture Commitments Summary PNG"
+              aria-label="Capture Commitments Summary PNG"
+              className="rounded-lg bg-[#E65100] p-1.5 text-white hover:bg-[#cc4700] disabled:opacity-60"
+            >
+              <Camera className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <div className="rounded-xl border border-slate-200 bg-[#F5F7FB] p-3">
+            <div className="text-[10px] font-semibold uppercase text-slate-500">IFB Total</div>
+            <div className="text-sm font-extrabold text-emerald-700 mt-0.5">
+              {formatMoney(totals.ifb)}
+            </div>
+          </div>
+          <div className="rounded-xl border border-slate-200 bg-[#F5F7FB] p-3">
+            <div className="text-[10px] font-semibold uppercase text-slate-500">
+              Conventional
+            </div>
+            <div className="text-sm font-extrabold text-[#26399A] mt-0.5">
+              {formatMoney(totals.conventional)}
+            </div>
+          </div>
+          <div className="rounded-xl border border-[#E65100]/30 bg-orange-50/70 p-3">
+            <div className="text-[10px] font-semibold uppercase text-[#E65100]">Grand Total</div>
+            <div className="text-sm font-extrabold text-[#E65100] mt-0.5">
+              {formatMoney(totals.grandTotal)}
+            </div>
+          </div>
+          <div className="rounded-xl border border-slate-200 bg-[#F5F7FB] p-3">
+            <div className="text-[10px] font-semibold uppercase text-slate-500">Coverage</div>
+            <div className="text-sm font-extrabold text-slate-800 mt-0.5">
+              {totals.coverage}% ({totals.submittedCount}/{totals.totalStaff})
+            </div>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto rounded-xl border border-slate-200">
+          <table className="w-full text-left text-xs border-collapse">
+            <thead className="bg-[#26399A] text-white">
+              <tr>
+                <th className="px-2.5 py-2 font-bold">S.No</th>
+                <th className="px-2.5 py-2 font-bold">
+                  {groupBy === 'branch' ? 'Branch' : 'User'}
+                </th>
+                <th className="px-2.5 py-2 font-bold text-right">IFB</th>
+                <th className="px-2.5 py-2 font-bold text-right">Conventional</th>
+                <th className="px-2.5 py-2 font-bold text-right">Total</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {groupBy === 'branch' ? (
+                branchRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="px-3 py-4 text-center text-slate-400">
+                      No branch commitments yet.
+                    </td>
+                  </tr>
+                ) : (
+                  branchRows.map((row, idx) => (
+                    <tr key={row.branch} className="hover:bg-slate-50">
+                      <td className="px-2.5 py-2 font-semibold text-slate-500">{idx + 1}</td>
+                      <td className="px-2.5 py-2 font-bold text-slate-900">{row.branch}</td>
+                      <td className="px-2.5 py-2 text-right font-semibold text-emerald-700">
+                        {formatMoney(row.ifb)}
+                      </td>
+                      <td className="px-2.5 py-2 text-right font-semibold text-[#26399A]">
+                        {formatMoney(row.conventional)}
+                      </td>
+                      <td className="px-2.5 py-2 text-right font-extrabold text-[#E65100]">
+                        {formatMoney(row.total)}
+                      </td>
+                    </tr>
+                  ))
+                )
+              ) : userRows.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="px-3 py-4 text-center text-slate-400">
+                    No user commitments yet.
+                  </td>
+                </tr>
+              ) : (
+                userRows.map((row, idx) => (
+                  <tr key={row.username} className="hover:bg-slate-50">
+                    <td className="px-2.5 py-2 font-semibold text-slate-500">{idx + 1}</td>
+                    <td className="px-2.5 py-2 font-bold text-slate-900">
+                      {row.label}{' '}
+                      <span className="font-normal text-slate-400">@{row.username}</span>
+                    </td>
+                    <td className="px-2.5 py-2 text-right font-semibold text-emerald-700">
+                      {formatMoney(row.ifb)}
+                    </td>
+                    <td className="px-2.5 py-2 text-right font-semibold text-[#26399A]">
+                      {formatMoney(row.conventional)}
+                    </td>
+                    <td className="px-2.5 py-2 text-right font-extrabold text-[#E65100]">
+                      {formatMoney(row.total)}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+            <tfoot className="bg-slate-100 font-extrabold text-slate-900">
+              <tr>
+                <td className="px-2.5 py-2" colSpan={2}>
+                  Total
+                </td>
+                <td className="px-2.5 py-2 text-right text-emerald-700">
+                  {formatMoney(totals.ifb)}
+                </td>
+                <td className="px-2.5 py-2 text-right text-[#26399A]">
+                  {formatMoney(totals.conventional)}
+                </td>
+                <td className="px-2.5 py-2 text-right text-[#E65100]">
+                  {formatMoney(totals.grandTotal)}
+                </td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
       </div>
 
-      <div className="space-y-2">
-        <div className="text-xs font-bold text-slate-700">By Branch / User</div>
-        {summary.userRows.length === 0 ? (
-          <div className="rounded-xl bg-slate-50 p-3 text-xs text-slate-500">
-            No user commitment entries recorded yet.
-          </div>
+      {/* Super Admin Amend / Delete Controls for Submissions & Requests */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
+        <div className="text-xs font-extrabold text-[#26399A]">
+          Manage Submissions (Amend / Delete)
+        </div>
+        {submissions.length === 0 ? (
+          <div className="text-xs text-slate-500">No submissions to manage.</div>
         ) : (
-          <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
-            {summary.userRows.map((u) => (
+          <div className="divide-y divide-slate-100">
+            {submissions.map((sub) => {
+              const isEditing = editingId === sub.id;
+              const ifbVal = parseAmount(sub.ifbAmount);
+              const convVal = parseAmount(sub.conventionalAmount);
+
+              return (
+                <div
+                  key={sub.id}
+                  className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="font-bold text-slate-900">
+                      {sub.fullName || sub.username}{' '}
+                      <span className="font-normal text-slate-400">
+                        @{sub.username} · {sub.branch || 'Arsi Negele'}
+                      </span>
+                    </div>
+                    {isEditing ? (
+                      <div className="mt-1.5 flex items-center gap-2">
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={editIfb}
+                          onChange={(e) => setEditIfb(e.target.value)}
+                          className="w-24 rounded-lg border border-slate-300 px-2 py-1 text-xs"
+                        />
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={editConv}
+                          onChange={(e) => setEditConv(e.target.value)}
+                          className="w-24 rounded-lg border border-slate-300 px-2 py-1 text-xs"
+                        />
+                      </div>
+                    ) : (
+                      <div className="text-[11px] text-slate-600">
+                        IFB {formatMoney(ifbVal)} · Conv {formatMoney(convVal)} · Total{' '}
+                        <span className="font-bold text-[#E65100]">
+                          {formatMoney(ifbVal + convVal)}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    {isEditing ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => saveEdit(sub)}
+                          className="rounded-lg bg-emerald-50 p-1.5 text-emerald-700 hover:bg-emerald-100"
+                          title="Save"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingId(null)}
+                          className="rounded-lg bg-slate-100 p-1.5 text-slate-600 hover:bg-slate-200"
+                          title="Cancel"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => startEdit(sub)}
+                          className="rounded-lg bg-indigo-50 p-1.5 text-[#26399A] hover:bg-indigo-100"
+                          title="Amend"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteSubmission?.(sub.id)}
+                          className="rounded-lg bg-red-50 p-1.5 text-red-700 hover:bg-red-100"
+                          title="Delete"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {commitmentPosts.length > 0 && (
+          <div className="pt-2 border-t border-slate-100 space-y-1.5">
+            <div className="text-[11px] font-bold text-slate-500">
+              Commitment Requests ({commitmentPosts.length})
+            </div>
+            {commitmentPosts.map((cp) => (
               <div
-                key={u.username}
-                className="flex items-center justify-between gap-3 px-3 py-2.5 text-xs"
+                key={cp.id}
+                className="flex items-center justify-between gap-2 rounded-xl bg-slate-50 px-3 py-2 text-xs"
               >
-                <div className="min-w-0">
-                  <div className="font-bold text-slate-900 truncate">
-                    {u.fullName}{' '}
-                    <span className="font-normal text-slate-500">@{u.username}</span>
-                  </div>
-                  <div className="text-[11px] text-slate-500 truncate">
-                    {u.branch} · {u.count} entry{u.count === 1 ? '' : 'ies'}
-                  </div>
-                </div>
-                <div className="text-right shrink-0">
-                  <div className="font-extrabold text-[#26399A]">
-                    {formatMoney(u.total)}
-                  </div>
-                  <div className="text-[10px] text-slate-500">
-                    IFB {formatMoney(u.ifb)} · Conv {formatMoney(u.conventional)}
-                  </div>
-                </div>
+                <span className="truncate text-slate-700">{cp.body}</span>
+                <button
+                  type="button"
+                  onClick={() => onDeleteCommitmentPost?.(cp.id)}
+                  className="shrink-0 rounded-lg bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
+                >
+                  Delete
+                </button>
               </div>
             ))}
           </div>
