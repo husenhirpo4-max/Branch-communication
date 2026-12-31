@@ -651,6 +651,18 @@ export default function App() {
     >
       <ScreenshotGuard enabled={screenshotGuardEnabled} />
 
+      {!isSuperAdmin && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-30 opacity-[0.06] select-none overflow-hidden"
+          style={{
+            backgroundImage: `url("data:image/svg+xml,${encodeURIComponent(
+              `<svg xmlns='http://www.w3.org/2000/svg' width='220' height='140'><text x='16' y='75' fill='%2326399A' font-size='14' font-family='sans-serif' transform='rotate(-22 110 70)'>${currentUser.username} · ${currentUser.branch || ''}</text></svg>`
+            )}")`,
+          }}
+        />
+      )}
+
       <AwashHeader
         currentUser={currentUser}
         onLogout={() => setCurrentUser(null)}
