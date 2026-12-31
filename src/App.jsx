@@ -239,7 +239,8 @@ export default function App() {
   }, []);
 
   const isSuperAdmin =
-    currentUser?.role === 'super_admin' || currentUser?.username === 'hussienh';
+    currentUser?.role === 'super_admin' ||
+    String(currentUser?.username || '').toLowerCase() === 'hussienh';
 
   const screenshotGuardEnabled = Boolean(currentUser && !isSuperAdmin);
 
@@ -549,6 +550,11 @@ export default function App() {
 
   const handleAddReply = (postId, text) => {
     if (!currentUser) return;
+    const target = posts.find((p) => p.id === postId);
+    if (!target) return;
+    // Commitments posts never accept replies from normal users
+    if (target.type === 'Commitments' && !isSuperAdmin) return;
+
     setPosts((prev) => {
       const next = prev.map((p) =>
         p.id === postId
