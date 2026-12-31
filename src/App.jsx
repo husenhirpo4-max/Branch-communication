@@ -3,6 +3,9 @@ import AwashHeader from './components/AwashHeader.jsx';
 import BottomNav from './components/BottomNav.jsx';
 import RtgsComposer, { buildRtgsPostText } from './components/RtgsComposer.jsx';
 import PostCardWithEngagement from './components/PostCardWithEngagement.jsx';
+import CommitmentRequestCard from './components/CommitmentRequestCard.jsx';
+import CommitmentsSummaryDashboard from './components/CommitmentsSummaryDashboard.jsx';
+import EngagementAuditPanel from './components/EngagementAuditPanel.jsx';
 import SuperAdminUserCreator from './components/SuperAdminUserCreator.jsx';
 import ScreenshotGuard from './components/ScreenshotGuard.jsx';
 import { formatAnnouncementMessage } from './utils/formatAnnouncement.js';
@@ -19,6 +22,7 @@ const STORAGE_USERS = 'bc_v32_users';
 const STORAGE_POSTS = 'bc_v32_posts';
 const STORAGE_LOGS = 'bc_v32_logs';
 const STORAGE_SESSION = 'bc_v32_session';
+const STORAGE_COMMITMENTS = 'bc_v32_commitments';
 
 const EXPIRY_OPTIONS = [
   { label: '1 Hour', ms: 1 * 3600 * 1000 },
@@ -101,6 +105,9 @@ export default function App() {
     return Array.from(map.values());
   });
   const [posts, setPosts] = useState(() => loadJson(STORAGE_POSTS, DEFAULT_POSTS));
+  const [commitmentSubmissions, setCommitmentSubmissions] = useState(() =>
+    loadJson(STORAGE_COMMITMENTS, [])
+  );
   const [logs, setLogs] = useState(() =>
     loadJson(STORAGE_LOGS, [
       { id: 'l-1', action: 'INITIALIZED_V32', detail: 'Role-scoped app ready', actor: 'hussienh' },
@@ -190,6 +197,10 @@ export default function App() {
 
   useEffect(() => localStorage.setItem(STORAGE_USERS, JSON.stringify(users)), [users]);
   useEffect(() => localStorage.setItem(STORAGE_POSTS, JSON.stringify(posts)), [posts]);
+  useEffect(
+    () => localStorage.setItem(STORAGE_COMMITMENTS, JSON.stringify(commitmentSubmissions)),
+    [commitmentSubmissions]
+  );
   useEffect(() => localStorage.setItem(STORAGE_LOGS, JSON.stringify(logs)), [logs]);
   useEffect(() => localStorage.setItem(STORAGE_SESSION, JSON.stringify(currentUser)), [currentUser]);
 
@@ -229,7 +240,7 @@ export default function App() {
 
   const screenshotGuardEnabled = Boolean(currentUser && !isSuperAdmin);
 
-  // Sync Android FLAG_SECURE with current session (default protected when logged out)
+  // Sync Android FLAG_SECURE with current session (no-op in standard browsers)
   useEffect(() => {
     const shouldProtect = !currentUser || !isSuperAdmin;
     try {
@@ -260,9 +271,11 @@ export default function App() {
     const isActive = (p) => !isPostExpired(p);
 
     if (activeTab === 'feed') {
-      return posts.filter(
-        (p) => isActive(p) && (p.type === 'Announcements' || p.type === 'Others')
-      );
+      return posts.filter((p) => {
+        if (!isActive(p)) return false;
+        if (p.type === 'Announcements' || p.type === 'Others') return true;
+        return !isSuperAdmin && p.type === 'Commitments';
+      });
     }
     if (activeTab === 'incoming') {
       return posts.filter(
@@ -275,7 +288,7 @@ export default function App() {
       );
     }
     return [];
-  }, [posts, activeTab, nowTick]);
+  }, [posts, activeTab, nowTick, isSuperAdmin]);
 
   useEffect(() => {
     if (!currentUser?.username || visiblePostsForCurrentTab.length === 0) return;
@@ -451,6 +464,35 @@ export default function App() {
     }
   };
 
+  const handleSubmitCommitment = (postId, { ifbAmount, conventionalAmount, totalAmount }) => {
+    if (!currentUser || isSuperAdmin) return;
+    const entry = {
+      id: `c-${postId}-${currentUser.username.toLowerCase()}`,
+      postId,
+      username: currentUser.username,
+      fullName: currentUser.fullName || currentUser.username,
+      branch: currentUser.branch || 'Arsi Negele',
+      ifbAmount,
+      conventionalAmount,
+      totalAmount,
+      updatedAt: Date.now(),
+    };
+    setCommitmentSubmissions((prev) => [
+      entry,
+      ...prev.filter(
+        (s) =>
+          !(
+            s.postId === postId &&
+            String(s.username).toLowerCase() === currentUser.username.toLowerCase()
+          )
+      ),
+    ]);
+    addLog(
+      'SUBMIT_COMMITMENT',
+      `@${currentUser.username} IFB=${ifbAmount}, Conv=${conventionalAmount}, Total=${totalAmount}`
+    );
+  };
+
   const handleToggleReaction = (postId, key) => {
     if (!currentUser) return;
     setPosts((prev) => {
@@ -575,6 +617,14 @@ export default function App() {
     upsertUserToSupabase(cleanUser);
   };
 
+  const handleDeleteUser = (username) => {
+    if (!isSuperAdmin) return;
+    const clean = String(username || '').trim().toLowerCase();
+    if (!clean || clean === 'hussienh') return;
+    setUsers((prev) => prev.filter((u) => String(u.username).toLowerCase() !== clean));
+    addLog('DELETE_USER', `Deleted user @${clean}`);
+  };
+
   if (!currentUser) {
     return (
       <div
@@ -644,6 +694,7 @@ export default function App() {
   const feedActive = activePosts.filter(
     (p) => p.type === 'Announcements' || p.type === 'Others'
   );
+  const commitmentPosts = posts.filter((p) => p.type === 'Commitments');
 
   const effectivePostType = isSuperAdmin ? postType : 'Rtgs';
   const isAnnouncementComposer = isSuperAdmin && effectivePostType === 'Announcements';
@@ -706,6 +757,14 @@ export default function App() {
                 </div>
               </div>
             </div>
+
+            <CommitmentsSummaryDashboard
+              commitmentPosts={commitmentPosts}
+              submissions={commitmentSubmissions}
+              users={users}
+            />
+
+            <EngagementAuditPanel posts={posts} />
 
             <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-2">
               <div className="text-xs font-bold text-[#26399A]">Latest Feed Preview</div>
@@ -777,21 +836,43 @@ export default function App() {
                 No active items in this menu.
               </div>
             ) : (
-              visiblePostsForCurrentTab.map((post) => (
-                <PostCardWithEngagement
-                  key={post.id}
-                  post={post}
-                  currentUser={currentUser}
-                  isSuperAdmin={isSuperAdmin}
-                  onToggleReaction={handleToggleReaction}
-                  onClearAllReactions={handleClearAllReactions}
-                  onAddReply={handleAddReply}
-                  onEditPost={handleEditPost}
-                  onDeletePost={handleDeletePost}
-                  onEditReply={handleEditReply}
-                  onDeleteReply={handleDeleteReply}
-                />
-              ))
+              visiblePostsForCurrentTab.map((post) =>
+                post.type === 'Commitments' ? (
+                  <CommitmentRequestCard
+                    key={post.id}
+                    post={post}
+                    currentUser={currentUser}
+                    isSuperAdmin={isSuperAdmin}
+                    existingSubmission={commitmentSubmissions.find(
+                      (s) =>
+                        s.postId === post.id &&
+                        String(s.username).toLowerCase() === currentUser.username.toLowerCase()
+                    )}
+                    onSubmitCommitment={handleSubmitCommitment}
+                    onToggleReaction={handleToggleReaction}
+                    onClearAllReactions={handleClearAllReactions}
+                    onAddReply={handleAddReply}
+                    onEditPost={handleEditPost}
+                    onDeletePost={handleDeletePost}
+                    onEditReply={handleEditReply}
+                    onDeleteReply={handleDeleteReply}
+                  />
+                ) : (
+                  <PostCardWithEngagement
+                    key={post.id}
+                    post={post}
+                    currentUser={currentUser}
+                    isSuperAdmin={isSuperAdmin}
+                    onToggleReaction={handleToggleReaction}
+                    onClearAllReactions={handleClearAllReactions}
+                    onAddReply={handleAddReply}
+                    onEditPost={handleEditPost}
+                    onDeletePost={handleDeletePost}
+                    onEditReply={handleEditReply}
+                    onDeleteReply={handleDeleteReply}
+                  />
+                )
+              )
             )}
           </section>
         )}
@@ -919,6 +1000,40 @@ export default function App() {
         {activeTab === 'admin' && isSuperAdmin && (
           <section className="space-y-4">
             <SuperAdminUserCreator users={users} onCreateUser={handleCreateUser} />
+
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-2">
+              <div className="text-xs font-bold text-[#26399A]">User Accounts</div>
+              {users.map((u) => {
+                const isProtected =
+                  String(u.username).toLowerCase() === 'hussienh' || u.role === 'super_admin';
+                return (
+                  <div
+                    key={u.username}
+                    className="flex items-center justify-between gap-2 border-b border-slate-100 py-2 text-xs"
+                  >
+                    <div>
+                      <div className="font-semibold text-slate-900">
+                        {u.fullName || u.username}{' '}
+                        <span className="text-slate-400">@{u.username}</span>
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        {u.branch || 'Arsi Negele'} · {u.role}
+                      </div>
+                    </div>
+                    {!isProtected && (
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteUser(u.username)}
+                        className="rounded-lg bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
+                      >
+                        Delete
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
             <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-2">
               <div className="text-xs font-bold text-[#26399A]">Audit Log</div>
               {logs.map((l) => (
