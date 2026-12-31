@@ -1,5 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { Camera, Pencil, Trash2, Check, X } from 'lucide-react';
+import { toBlob } from 'html-to-image';
 
 function parseAmount(value) {
   const cleaned = String(value ?? '').replace(/,/g, '').trim();
@@ -14,61 +15,59 @@ function formatMoney(value) {
   }).format(Number(value) || 0);
 }
 
-async function captureElementAsPng(el, filename = 'commitments-summary.png') {
-  if (!el) return;
-  const rect = el.getBoundingClientRect();
-  const width = Math.ceil(el.scrollWidth || rect.width);
-  const height = Math.ceil(el.scrollHeight || rect.height);
-  const scale = 3;
+async function exportElementToGallery(element, filename = 'commitments-summary.png') {
+  if (!element) {
+    throw new Error('Nothing to capture.');
+  }
 
-  const clone = el.cloneNode(true);
-  clone.style.width = `${width}px`;
-  clone.style.maxWidth = 'none';
-  clone.style.background = '#ffffff';
+  if (document.fonts?.ready) {
+    await document.fonts.ready;
+  }
+  await new Promise((resolve) =>
+    requestAnimationFrame(() => requestAnimationFrame(resolve))
+  );
 
-  // Hide action buttons inside the exported image for a clean report capture
-  clone.querySelectorAll('[data-capture-hide="true"]').forEach((node) => {
-    node.style.display = 'none';
+  const blob = await toBlob(element, {
+    cacheBust: true,
+    pixelRatio: 3,
+    backgroundColor: '#ffffff',
+    filter: (node) => node?.dataset?.captureHide !== 'true',
+    style: {
+      maxHeight: 'none',
+      overflow: 'visible',
+    },
   });
 
-  const serialized = new XMLSerializer().serializeToString(clone);
-  const svg = `
-    <svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">
-      <foreignObject width="100%" height="100%">
-        <div xmlns="http://www.w3.org/1999/xhtml">${serialized}</div>
-      </foreignObject>
-    </svg>
-  `;
-
-  const svgBlob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
-  const url = URL.createObjectURL(svgBlob);
-
-  try {
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    await new Promise((resolve, reject) => {
-      img.onload = resolve;
-      img.onerror = reject;
-      img.src = url;
-    });
-
-    const canvas = document.createElement('canvas');
-    canvas.width = width * scale;
-    canvas.height = height * scale;
-    const ctx = canvas.getContext('2d');
-    ctx.scale(scale, scale);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, width, height);
-    ctx.drawImage(img, 0, 0, width, height);
-
-    const pngUrl = canvas.toDataURL('image/png');
-    const a = document.createElement('a');
-    a.href = pngUrl;
-    a.download = filename;
-    a.click();
-  } finally {
-    URL.revokeObjectURL(url);
+  if (!blob) {
+    throw new Error('Failed to generate PNG image.');
   }
+
+  const file = new File([blob], filename, { type: 'image/png' });
+
+  if (
+    typeof navigator !== 'undefined' &&
+    typeof navigator.canShare === 'function' &&
+    navigator.canShare({ files: [file] })
+  ) {
+    await navigator.share({
+      files: [file],
+      title: 'Commitments Summary',
+    });
+    return 'shared';
+  }
+
+  const url = URL.createObjectURL(blob);
+  try {
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  }
+  return 'downloaded';
 }
 
 export default function CommitmentsSummaryDashboard({
@@ -85,6 +84,7 @@ export default function CommitmentsSummaryDashboard({
   const [editIfb, setEditIfb] = useState('');
   const [editConv, setEditConv] = useState('');
   const [capturing, setCapturing] = useState(false);
+  const [captureStatus, setCaptureStatus] = useState('');
 
   const userMap = useMemo(
     () => new Map(users.map((u) => [String(u.username || '').toLowerCase(), u])),
@@ -176,13 +176,23 @@ export default function CommitmentsSummaryDashboard({
   };
 
   const handleCapture = async () => {
-    if (capturing) return;
+    if (capturing || !captureRef.current) return;
     setCapturing(true);
+    setCaptureStatus('');
     try {
-      await captureElementAsPng(
+      const mode = await exportElementToGallery(
         captureRef.current,
         `commitments-by-${groupBy}-${Date.now()}.png`
       );
+      setCaptureStatus(
+        mode === 'shared'
+          ? 'Share sheet opened — tap Save Image to store in Gallery.'
+          : 'High-quality PNG downloaded.'
+      );
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        setCaptureStatus('Could not export image. Try again.');
+      }
     } finally {
       setCapturing(false);
     }
@@ -232,14 +242,23 @@ export default function CommitmentsSummaryDashboard({
               type="button"
               onClick={handleCapture}
               disabled={capturing}
-              title="Capture Commitments Summary PNG"
-              aria-label="Capture Commitments Summary PNG"
+              title="Export full Commitments image to Gallery"
+              aria-label="Export full Commitments image to Gallery"
               className="rounded-lg bg-[#E65100] p-1.5 text-white hover:bg-[#cc4700] disabled:opacity-60"
             >
               <Camera className="h-4 w-4" />
             </button>
           </div>
         </div>
+
+        {captureStatus && (
+          <div
+            data-capture-hide="true"
+            className="rounded-xl bg-indigo-50 px-3 py-2 text-[11px] font-semibold text-[#26399A]"
+          >
+            {captureStatus}
+          </div>
+        )}
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           <div className="rounded-xl border border-slate-200 bg-[#F5F7FB] p-3">
