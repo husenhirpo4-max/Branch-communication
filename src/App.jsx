@@ -4,6 +4,7 @@ import BottomNav from './components/BottomNav.jsx';
 import RtgsComposer, { buildRtgsPostText } from './components/RtgsComposer.jsx';
 import PostCardWithEngagement from './components/PostCardWithEngagement.jsx';
 import SuperAdminUserCreator from './components/SuperAdminUserCreator.jsx';
+import ScreenshotGuard from './components/ScreenshotGuard.jsx';
 import { formatAnnouncementMessage } from './utils/formatAnnouncement.js';
 import {
   loadUsersFromSupabase,
@@ -129,6 +130,51 @@ export default function App() {
   const [profileBranch, setProfileBranch] = useState('Arsi Negele');
   const [profileSavedMsg, setProfileSavedMsg] = useState('');
 
+  // Block pinch-zoom, double-tap zoom, and gesture scaling across the entire app
+  useEffect(() => {
+    let lastTouchEnd = 0;
+
+    const onTouchStart = (e) => {
+      if (e.touches && e.touches.length > 1) {
+        e.preventDefault();
+      }
+    };
+    const onTouchMove = (e) => {
+      if (e.touches && e.touches.length > 1) {
+        e.preventDefault();
+      }
+    };
+    const onTouchEnd = (e) => {
+      const now = Date.now();
+      if (now - lastTouchEnd <= 300) {
+        e.preventDefault();
+      }
+      lastTouchEnd = now;
+    };
+    const onGesture = (e) => e.preventDefault();
+    const onWheel = (e) => {
+      if (e.ctrlKey || e.metaKey) e.preventDefault();
+    };
+
+    document.addEventListener('touchstart', onTouchStart, { passive: false });
+    document.addEventListener('touchmove', onTouchMove, { passive: false });
+    document.addEventListener('touchend', onTouchEnd, { passive: false });
+    document.addEventListener('gesturestart', onGesture, { passive: false });
+    document.addEventListener('gesturechange', onGesture, { passive: false });
+    document.addEventListener('gestureend', onGesture, { passive: false });
+    window.addEventListener('wheel', onWheel, { passive: false });
+
+    return () => {
+      document.removeEventListener('touchstart', onTouchStart);
+      document.removeEventListener('touchmove', onTouchMove);
+      document.removeEventListener('touchend', onTouchEnd);
+      document.removeEventListener('gesturestart', onGesture);
+      document.removeEventListener('gesturechange', onGesture);
+      document.removeEventListener('gestureend', onGesture);
+      window.removeEventListener('wheel', onWheel);
+    };
+  }, []);
+
   useEffect(() => {
     if (!currentUser) return;
     setProfileFullName(currentUser.fullName || '');
@@ -180,6 +226,8 @@ export default function App() {
 
   const isSuperAdmin =
     currentUser?.role === 'super_admin' || currentUser?.username === 'hussienh';
+
+  const screenshotGuardEnabled = Boolean(currentUser && !isSuperAdmin);
 
   useEffect(() => {
     if (!currentUser) return;
@@ -520,7 +568,7 @@ export default function App() {
   if (!currentUser) {
     return (
       <div
-        className="min-h-dvh w-full overflow-x-hidden flex flex-col items-center justify-center bg-[#F5F7FB] px-4"
+        className="min-h-dvh w-full overflow-x-hidden flex flex-col items-center justify-center bg-[#F5F7FB] px-4 select-none"
         style={{
           paddingTop: 'max(16px, env(safe-area-inset-top, 0px))',
           paddingBottom: 'max(16px, env(safe-area-inset-bottom, 0px))',
@@ -552,7 +600,7 @@ export default function App() {
               onChange={(e) => setLoginUsername(e.target.value)}
               autoCapitalize="none"
               autoCorrect="off"
-              className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-base text-slate-900"
+              className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-base text-slate-900 select-text"
             />
           </div>
           <div>
@@ -562,7 +610,7 @@ export default function App() {
               value={loginPassword}
               onChange={(e) => setLoginPassword(e.target.value)}
               placeholder="Enter password"
-              className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-base text-slate-900"
+              className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-base text-slate-900 select-text"
             />
           </div>
           <button
@@ -592,12 +640,17 @@ export default function App() {
 
   return (
     <div
-      className="min-h-dvh w-full overflow-x-hidden bg-[#F5F7FB]"
+      className={`min-h-dvh w-full overflow-x-hidden bg-[#F5F7FB] ${
+        isSuperAdmin ? '' : 'select-none'
+      }`}
       style={{
         paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 6rem)',
         touchAction: 'manipulation',
+        WebkitTouchCallout: isSuperAdmin ? 'default' : 'none',
       }}
     >
+      <ScreenshotGuard enabled={screenshotGuardEnabled} />
+
       <AwashHeader
         currentUser={currentUser}
         onLogout={() => setCurrentUser(null)}
@@ -791,7 +844,7 @@ export default function App() {
                         value={announcementSubject}
                         onChange={(e) => setAnnouncementSubject(e.target.value)}
                         placeholder="e.g., Happy new year all managers"
-                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm select-text"
                       />
                     </div>
                   )}
@@ -821,7 +874,7 @@ export default function App() {
                           ? 'Optional details (or leave blank and click Generate from Subject)...'
                           : 'Write your post...'
                       }
-                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm whitespace-pre-line"
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm whitespace-pre-line select-text"
                     />
                     {generateError && (
                       <div className="mt-1 text-xs text-red-600">{generateError}</div>
@@ -885,7 +938,7 @@ export default function App() {
                     setProfileSavedMsg('');
                   }}
                   placeholder="Enter your full name"
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-base text-slate-900"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-base text-slate-900 select-text"
                 />
               </div>
 
@@ -901,7 +954,7 @@ export default function App() {
                     setProfileSavedMsg('');
                   }}
                   placeholder="e.g., 0911223344"
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-base text-slate-900"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-base text-slate-900 select-text"
                 />
               </div>
 
@@ -916,7 +969,7 @@ export default function App() {
                     setProfileSavedMsg('');
                   }}
                   placeholder="e.g., Arsi Negele"
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-base text-slate-900"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-base text-slate-900 select-text"
                 />
               </div>
 
