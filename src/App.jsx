@@ -132,6 +132,9 @@ export default function App() {
   const [rtgsExpiryMs, setRtgsExpiryMs] = useState(24 * 3600 * 1000);
   const [nowTick, setNowTick] = useState(() => Date.now());
 
+  const [dashEditingPostId, setDashEditingPostId] = useState(null);
+  const [dashEditBody, setDashEditBody] = useState('');
+
   const [profileFullName, setProfileFullName] = useState('');
   const [profileContact, setProfileContact] = useState('');
   const [profileBranch, setProfileBranch] = useState('Arsi Negele');
@@ -425,7 +428,7 @@ export default function App() {
 
     const createdAt = Date.now();
     const expiresAt =
-      effectiveType === 'Rtgs'
+      effectiveType === 'Rtgs' || effectiveType === 'Commitments'
         ? rtgsExpiryMs > 0
           ? createdAt + rtgsExpiryMs
           : null
@@ -464,8 +467,16 @@ export default function App() {
     }
   };
 
+  // Enforce one-time submission per user per commitment request
   const handleSubmitCommitment = (postId, { ifbAmount, conventionalAmount, totalAmount }) => {
     if (!currentUser || isSuperAdmin) return;
+    const alreadyExists = commitmentSubmissions.some(
+      (s) =>
+        s.postId === postId &&
+        String(s.username || '').toLowerCase() === currentUser.username.toLowerCase()
+    );
+    if (alreadyExists) return;
+
     const entry = {
       id: `c-${postId}-${currentUser.username.toLowerCase()}`,
       postId,
@@ -477,20 +488,32 @@ export default function App() {
       totalAmount,
       updatedAt: Date.now(),
     };
-    setCommitmentSubmissions((prev) => [
-      entry,
-      ...prev.filter(
-        (s) =>
-          !(
-            s.postId === postId &&
-            String(s.username).toLowerCase() === currentUser.username.toLowerCase()
-          )
-      ),
-    ]);
+    setCommitmentSubmissions((prev) => [entry, ...prev]);
     addLog(
       'SUBMIT_COMMITMENT',
       `@${currentUser.username} IFB=${ifbAmount}, Conv=${conventionalAmount}, Total=${totalAmount}`
     );
+  };
+
+  const handleUpdateCommitmentSubmission = (
+    subId,
+    { ifbAmount, conventionalAmount, totalAmount }
+  ) => {
+    if (!isSuperAdmin) return;
+    setCommitmentSubmissions((prev) =>
+      prev.map((s) =>
+        s.id === subId
+          ? { ...s, ifbAmount, conventionalAmount, totalAmount, updatedAt: Date.now() }
+          : s
+      )
+    );
+    addLog('AMEND_COMMITMENT', `Updated submission ${subId}`);
+  };
+
+  const handleDeleteCommitmentSubmission = (subId) => {
+    if (!isSuperAdmin) return;
+    setCommitmentSubmissions((prev) => prev.filter((s) => s.id !== subId));
+    addLog('DELETE_COMMITMENT', `Deleted submission ${subId}`);
   };
 
   const handleToggleReaction = (postId, key) => {
@@ -558,6 +581,10 @@ export default function App() {
   const handleDeletePost = (postId) => {
     if (!isSuperAdmin) return;
     setPosts((prev) => prev.filter((p) => p.id !== postId));
+    if (dashEditingPostId === postId) {
+      setDashEditingPostId(null);
+      setDashEditBody('');
+    }
     deletePostFromSupabase(postId);
     addLog('DELETE_POST', `Post ${postId}`);
   };
@@ -623,6 +650,81 @@ export default function App() {
     if (!clean || clean === 'hussienh') return;
     setUsers((prev) => prev.filter((u) => String(u.username).toLowerCase() !== clean));
     addLog('DELETE_USER', `Deleted user @${clean}`);
+  };
+
+  const startDashEdit = (post) => {
+    setDashEditingPostId(post.id);
+    setDashEditBody(post.body || '');
+  };
+
+  const saveDashEdit = (postId) => {
+    const trimmed = dashEditBody.trim();
+    if (trimmed) {
+      handleEditPost(postId, trimmed);
+    }
+    setDashEditingPostId(null);
+    setDashEditBody('');
+  };
+
+  const renderDashPreviewItem = (p, accentClass) => {
+    const isEditing = dashEditingPostId === p.id;
+    return (
+      <div key={p.id} className="rounded-xl bg-[#F5F7FB] p-2.5 text-xs space-y-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className={`font-semibold truncate ${accentClass}`}>
+            {p.bankName || p.type} · by {p.author}
+          </span>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => startDashEdit(p)}
+              className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#26399A] hover:bg-indigo-100"
+            >
+              Amend
+            </button>
+            <button
+              type="button"
+              onClick={() => handleDeletePost(p.id)}
+              className="rounded bg-red-50 px-1.5 py-0.5 text-[10px] font-semibold text-red-700 hover:bg-red-100"
+            >
+              Delete
+            </button>
+          </div>
+        </div>
+
+        {isEditing ? (
+          <div className="space-y-1.5">
+            <textarea
+              rows={3}
+              value={dashEditBody}
+              onChange={(e) => setDashEditBody(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900"
+            />
+            <div className="flex justify-end gap-1.5">
+              <button
+                type="button"
+                onClick={() => saveDashEdit(p.id)}
+                className="rounded bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white"
+              >
+                Save
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDashEditingPostId(null);
+                  setDashEditBody('');
+                }}
+                className="rounded bg-slate-200 px-2 py-0.5 text-[10px] font-semibold text-slate-700"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="line-clamp-2 whitespace-pre-line text-slate-700">{p.body}</div>
+        )}
+      </div>
+    );
   };
 
   if (!currentUser) {
@@ -762,36 +864,30 @@ export default function App() {
               commitmentPosts={commitmentPosts}
               submissions={commitmentSubmissions}
               users={users}
+              onUpdateSubmission={handleUpdateCommitmentSubmission}
+              onDeleteSubmission={handleDeleteCommitmentSubmission}
+              onDeleteCommitmentPost={handleDeletePost}
             />
 
             <EngagementAuditPanel posts={posts} />
 
             <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-2">
               <div className="text-xs font-bold text-[#26399A]">Latest Feed Preview</div>
-              {feedActive.slice(0, 2).map((p) => (
-                <div key={p.id} className="rounded-xl bg-[#F5F7FB] p-3 text-xs text-slate-700">
-                  <div className="font-semibold text-[#26399A] mb-0.5">{p.type}</div>
-                  <div className="line-clamp-2 whitespace-pre-line">{p.body}</div>
-                </div>
-              ))}
+              {feedActive.slice(0, 2).map((p) => renderDashPreviewItem(p, 'text-[#26399A]'))}
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5">
-              <div className="rounded-2xl border border-slate-200 bg-white p-3 space-y-1.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="rounded-2xl border border-slate-200 bg-white p-3 space-y-2">
                 <div className="text-xs font-bold text-emerald-700">Incoming RTGS Preview</div>
-                {incomingActive.slice(0, 2).map((p) => (
-                  <div key={p.id} className="text-xs text-emerald-700 truncate">
-                    {p.bankName || 'Bank'} · by {p.author}
-                  </div>
-                ))}
+                {incomingActive
+                  .slice(0, 2)
+                  .map((p) => renderDashPreviewItem(p, 'text-emerald-700'))}
               </div>
-              <div className="rounded-2xl border border-slate-200 bg-white p-3 space-y-1.5">
+              <div className="rounded-2xl border border-slate-200 bg-white p-3 space-y-2">
                 <div className="text-xs font-bold text-red-600">Outgoing RTGS Preview</div>
-                {outgoingActive.slice(0, 2).map((p) => (
-                  <div key={p.id} className="text-xs text-red-600 truncate">
-                    {p.bankName || 'Bank'} · by {p.author}
-                  </div>
-                ))}
+                {outgoingActive
+                  .slice(0, 2)
+                  .map((p) => renderDashPreviewItem(p, 'text-red-600'))}
               </div>
             </div>
 
@@ -851,11 +947,8 @@ export default function App() {
                     onSubmitCommitment={handleSubmitCommitment}
                     onToggleReaction={handleToggleReaction}
                     onClearAllReactions={handleClearAllReactions}
-                    onAddReply={handleAddReply}
                     onEditPost={handleEditPost}
                     onDeletePost={handleDeletePost}
-                    onEditReply={handleEditReply}
-                    onDeleteReply={handleDeleteReply}
                   />
                 ) : (
                   <PostCardWithEngagement
@@ -983,6 +1076,25 @@ export default function App() {
                       <div className="mt-1 text-xs text-red-600">{generateError}</div>
                     )}
                   </div>
+
+                  {effectivePostType === 'Commitments' && (
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Expire After
+                      </label>
+                      <select
+                        value={rtgsExpiryMs}
+                        onChange={(e) => setRtgsExpiryMs(Number(e.target.value))}
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm"
+                      >
+                        {EXPIRY_OPTIONS.map((opt) => (
+                          <option key={opt.label} value={opt.ms}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                 </div>
               )}
 
