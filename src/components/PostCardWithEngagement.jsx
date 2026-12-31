@@ -1,166 +1,37 @@
 import React, { useMemo, useState } from 'react';
 
 const BANK_CONFIGS = [
-  {
-    key: 'berhan',
-    match: /berhan/i,
-    label: 'Berhan Bank',
-    primary: '#005596',
-    accent: '#F58220',
-    mark: 'BB',
-  },
-  {
-    key: 'abay',
-    match: /abay/i,
-    label: 'Abay Bank',
-    primary: '#0B6623',
-    accent: '#D4AF37',
-    mark: 'AB',
-  },
-  {
-    key: 'amhara',
-    match: /amhara/i,
-    label: 'Amhara Bank',
-    primary: '#0066B3',
-    accent: '#E5A910',
-    mark: 'AM',
-  },
-  {
-    key: 'awash',
-    match: /awash/i,
-    label: 'Awash Bank',
-    primary: '#26399A',
-    accent: '#E65100',
-    mark: 'AW',
-  },
-  {
-    key: 'cbe',
-    match: /\bcbe\b|commercial bank/i,
-    label: 'CBE',
-    primary: '#6A1B9A',
-    accent: '#F9A825',
-    mark: 'CBE',
-  },
-  {
-    key: 'coop',
-    match: /coop|oromia bank/i,
-    label: 'Coop Bank',
-    primary: '#007A33',
-    accent: '#FFB81C',
-    mark: 'CB',
-  },
-  {
-    key: 'dashen',
-    match: /dashen/i,
-    label: 'Dashen Bank',
-    primary: '#1B365D',
-    accent: '#C8102E',
-    mark: 'DB',
-  },
-  {
-    key: 'oromia',
-    match: /oromia/i,
-    label: 'Oromia Bank',
-    primary: '#006837',
-    accent: '#F7941D',
-    mark: 'OB',
-  },
-  {
-    key: 'hibret',
-    match: /hibret|united/i,
-    label: 'Hibret Bank',
-    primary: '#003366',
-    accent: '#D9232E',
-    mark: 'HB',
-  },
-  {
-    key: 'wegagen',
-    match: /wegagen/i,
-    label: 'Wegagen Bank',
-    primary: '#B71C1C',
-    accent: '#263238',
-    mark: 'WB',
-  },
-  {
-    key: 'nib',
-    match: /\bnib\b/i,
-    label: 'Nib Bank',
-    primary: '#0D47A1',
-    accent: '#FF8F00',
-    mark: 'NB',
-  },
-  {
-    key: 'bunna',
-    match: /bunna|buna/i,
-    label: 'Bunna Bank',
-    primary: '#4E342E',
-    accent: '#EF6C00',
-    mark: 'BB',
-  },
-  {
-    key: 'zemen',
-    match: /zemen/i,
-    label: 'Zemen Bank',
-    primary: '#8E0000',
-    accent: '#37474F',
-    mark: 'ZB',
-  },
-  {
-    key: 'hijra',
-    match: /hijra/i,
-    label: 'Hijra Bank',
-    primary: '#00695C',
-    accent: '#C5A059',
-    mark: 'HJ',
-  },
-  {
-    key: 'siinqee',
-    match: /siinqee/i,
-    label: 'Siinqee Bank',
-    primary: '#1565C0',
-    accent: '#2E7D32',
-    mark: 'SB',
-  },
-  {
-    key: 'tsedey',
-    match: /tsedey/i,
-    label: 'Tsedey Bank',
-    primary: '#1B5E20',
-    accent: '#F9A825',
-    mark: 'TB',
-  },
-  {
-    key: 'enat',
-    match: /enat/i,
-    label: 'Enat Bank',
-    primary: '#AD1457',
-    accent: '#6A1B9A',
-    mark: 'EB',
-  },
-  {
-    key: 'geda',
-    match: /geda/i,
-    label: 'Geda Bank',
-    primary: '#004D40',
-    accent: '#FF8F00',
-    mark: 'GB',
-  },
-  {
-    key: 'shabelle',
-    match: /shabelle/i,
-    label: 'Shabelle Bank',
-    primary: '#0277BD',
-    accent: '#00838F',
-    mark: 'SH',
-  },
-  {
-    key: 'rammis',
-    match: /rammis/i,
-    label: 'Rammis Bank',
-    primary: '#283593',
-    accent: '#00897B',
-    mark: 'RB',
-  },
+  { key: 'abay', match: /abay/i, label: 'Abay Bank', file: '/banks/abay-bank.png', primary: '#0B6623', accent: '#D4AF37', mark: 'AB' },
+  { key: 'addis', match: /addis/i, label: 'Addis Bank', file: '/banks/addis-bank.png', primary: '#26399A', accent: '#E65100', mark: 'AD' },
+  { key: 'ahadu', match: /ahadu/i, label: 'Ahadu Bank', file: '/banks/ahadu-bank.png', primary: '#8E24AA', accent: '#F9A825', mark: 'AH' },
+  { key: 'amhara', match: /amhara/i, label: 'Amhara Bank', file: '/banks/amhara-bank.png', primary: '#0066B3', accent: '#E5A910', mark: 'AM' },
+  { key: 'anbesa', match: /anbesa/i, label: 'Anbesa Bank', file: '/banks/anbesa-bank.png', primary: '#C62828', accent: '#F9A825', mark: 'AN' },
+  { key: 'awash', match: /awash/i, label: 'Awash Bank', file: '/banks/awash-bank.png', primary: '#26399A', accent: '#E65100', mark: 'AW' },
+  { key: 'boa', match: /abyssinia|boa/i, label: 'Bank of Abyssinia', file: '/banks/bank-of-abyssinia.png', primary: '#D4A017', accent: '#1A237E', mark: 'BOA' },
+  { key: 'berhan', match: /berhan/i, label: 'Berhan Bank', file: '/banks/berhan-bank.png', primary: '#005596', accent: '#F58220', mark: 'BB' },
+  { key: 'bunna', match: /bunna|buna/i, label: 'Bunna Bank', file: '/banks/bunna-bank.png', primary: '#4E342E', accent: '#EF6C00', mark: 'BB' },
+  { key: 'cbe', match: /\bcbe\b|commercial bank/i, label: 'CBE', file: '/banks/cbe.png', primary: '#6A1B9A', accent: '#F9A825', mark: 'CBE' },
+  { key: 'coop', match: /coop/i, label: 'Coop Bank', file: '/banks/coop.png', primary: '#007A33', accent: '#FFB81C', mark: 'CB' },
+  { key: 'dashen', match: /dashen/i, label: 'Dashen Bank', file: '/banks/dashen-bank.png', primary: '#1B365D', accent: '#C8102E', mark: 'DB' },
+  { key: 'enat', match: /enat/i, label: 'Enat Bank', file: '/banks/enat-bank.png', primary: '#AD1457', accent: '#6A1B9A', mark: 'EB' },
+  { key: 'gadaa', match: /gadaa|geda/i, label: 'Gadaa Bank', file: '/banks/gadaa-bank.png', primary: '#004D40', accent: '#FF8F00', mark: 'GB' },
+  { key: 'global', match: /global/i, label: 'Global Bank', file: '/banks/global-bank.png', primary: '#0D47A1', accent: '#00ACC1', mark: 'GL' },
+  { key: 'goh', match: /goh|betoch/i, label: 'Goh Betoch Bank', file: '/banks/goh-betoch-bank.png', primary: '#1A237E', accent: '#F57C00', mark: 'GB' },
+  { key: 'hibret', match: /hibret|united/i, label: 'Hibret Bank', file: '/banks/hibret-bank.png', primary: '#003366', accent: '#D9232E', mark: 'HB' },
+  { key: 'hijra', match: /hijra/i, label: 'Hijra Bank', file: '/banks/hijra-bank.png', primary: '#00695C', accent: '#C5A059', mark: 'HJ' },
+  { key: 'nib', match: /\bnib\b/i, label: 'Nib Bank', file: '/banks/nib-bank.png', primary: '#0D47A1', accent: '#FF8F00', mark: 'NB' },
+  { key: 'omo', match: /\bomo\b/i, label: 'Omo Bank', file: '/banks/omo-bank.png', primary: '#00695C', accent: '#FFB300', mark: 'OM' },
+  { key: 'oromia', match: /oromia/i, label: 'Oromia Bank', file: '/banks/oromia-bank.png', primary: '#006837', accent: '#F7941D', mark: 'OB' },
+  { key: 'rammis', match: /rammis/i, label: 'Rammis Bank', file: '/banks/rammis-bank.png', primary: '#283593', accent: '#00897B', mark: 'RB' },
+  { key: 'shabelle', match: /shabelle/i, label: 'Shabelle Bank', file: '/banks/shabelle-bank.png', primary: '#0277BD', accent: '#00838F', mark: 'SH' },
+  { key: 'sidama', match: /sidama/i, label: 'Sidama Bank', file: '/banks/sidama-bank.png', primary: '#1B5E20', accent: '#E65100', mark: 'SB' },
+  { key: 'siinqee', match: /siinqee/i, label: 'Siinqee Bank', file: '/banks/siinqee-bank.png', primary: '#1565C0', accent: '#2E7D32', mark: 'SB' },
+  { key: 'siket', match: /siket/i, label: 'Siket Bank', file: '/banks/siket-bank.png', primary: '#2E7D32', accent: '#F9A825', mark: 'SK' },
+  { key: 'tsedey', match: /tsedey/i, label: 'Tsedey Bank', file: '/banks/tsedey-bank.png', primary: '#1B5E20', accent: '#F9A825', mark: 'TB' },
+  { key: 'tsehay', match: /tsehay/i, label: 'Tsehay Bank', file: '/banks/tsehay-bank.png', primary: '#E65100', accent: '#1565C0', mark: 'TS' },
+  { key: 'wegagen', match: /wegagen/i, label: 'Wegagen Bank', file: '/banks/wegagen-bank.png', primary: '#B71C1C', accent: '#263238', mark: 'WB' },
+  { key: 'zamzam', match: /zamzam/i, label: 'ZamZam Bank', file: '/banks/zamzam-bank.png', primary: '#00695C', accent: '#D4AF37', mark: 'ZZ' },
+  { key: 'zemen', match: /zemen/i, label: 'Zemen Bank', file: '/banks/zemen-bank.png', primary: '#8E0000', accent: '#37474F', mark: 'ZB' },
 ];
 
 function resolveBankConfig(post) {
@@ -169,6 +40,12 @@ function resolveBankConfig(post) {
   if (found) return found;
 
   const cleanLabel = String(post?.bankName || 'Bank').trim() || 'Bank';
+  const slug = cleanLabel
+    .toLowerCase()
+    .replace(/\bs\.?\s*c\.?\b/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+
   const initials = cleanLabel
     .split(/\s+/)
     .filter((w) => !/^(s\.?c\.?|bank|share|company)$/i.test(w))
@@ -177,8 +54,9 @@ function resolveBankConfig(post) {
     .join('');
 
   return {
-    key: 'generic',
+    key: slug || 'generic',
     label: cleanLabel,
+    file: slug ? `/banks/${slug}-bank.png` : '',
     primary: '#26399A',
     accent: '#E65100',
     mark: initials || 'BK',
@@ -187,51 +65,39 @@ function resolveBankConfig(post) {
 
 function BankBadgeLogo({ post }) {
   const bank = useMemo(() => resolveBankConfig(post), [post]);
-  const [customAssetFailed, setCustomAssetFailed] = useState(false);
+  const [imgFailed, setImgFailed] = useState(false);
 
-  const customAssetSrc = useMemo(() => {
-    if (bank.key === 'generic') return '';
-    return `/banks/${bank.key}.png`;
-  }, [bank.key]);
+  if (!bank.file || imgFailed) {
+    return (
+      <div
+        title={bank.label}
+        className="flex h-20 w-32 items-center justify-center gap-2 bg-transparent"
+      >
+        <svg viewBox="0 0 36 36" className="h-11 w-11 shrink-0" role="img" aria-label={bank.label}>
+          <rect x="2" y="2" width="32" height="32" rx="9" fill={bank.primary} />
+          <path d="M8 25L15 11h4l-7 14H8zm9 0l5-10h4l-5 10h-4z" fill="#FFFFFF" opacity="0.95" />
+          <circle cx="28" cy="10" r="4.5" fill={bank.accent} />
+        </svg>
+        <span className="text-xs font-extrabold tracking-tight" style={{ color: bank.primary }}>
+          {bank.mark}
+        </span>
+      </div>
+    );
+  }
 
   return (
     <div
       title={bank.label}
-      className="flex h-12 w-28 items-center justify-center gap-1.5 overflow-hidden rounded-xl border border-slate-200/90 bg-white px-2 py-1 shadow-xs"
+      className="flex h-20 w-36 items-center justify-center bg-transparent"
     >
-      {customAssetSrc && !customAssetFailed ? (
-        <img
-          src={customAssetSrc}
-          alt={bank.label}
-          loading="eager"
-          decoding="async"
-          onError={() => setCustomAssetFailed(true)}
-          className="max-h-full max-w-full object-contain"
-        />
-      ) : (
-        <>
-          <svg
-            viewBox="0 0 36 36"
-            className="h-8 w-8 shrink-0"
-            role="img"
-            aria-label={bank.label}
-          >
-            <rect x="2" y="2" width="32" height="32" rx="9" fill={bank.primary} />
-            <path
-              d="M8 25L15 11h4l-7 14H8zm9 0l5-10h4l-5 10h-4z"
-              fill="#FFFFFF"
-              opacity="0.95"
-            />
-            <circle cx="28" cy="10" r="4.5" fill={bank.accent} />
-          </svg>
-          <span
-            className="truncate text-[10px] font-extrabold tracking-tight"
-            style={{ color: bank.primary }}
-          >
-            {bank.mark}
-          </span>
-        </>
-      )}
+      <img
+        src={bank.file}
+        alt={bank.label}
+        loading="eager"
+        decoding="async"
+        onError={() => setImgFailed(true)}
+        className="h-full w-full object-contain drop-shadow-[0_1px_1px_rgba(15,23,42,0.06)]"
+      />
     </div>
   );
 }
@@ -335,7 +201,7 @@ export default function PostCardWithEngagement({
         )}
       </div>
 
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex items-center justify-between gap-4">
         <div className="min-w-0 flex-1">
           {isEditingPost ? (
             <div className="space-y-2">
@@ -370,7 +236,7 @@ export default function PostCardWithEngagement({
         </div>
 
         {isRtgs && (
-          <div className="shrink-0 pt-0.5">
+          <div className="shrink-0">
             <BankBadgeLogo post={post} />
           </div>
         )}
