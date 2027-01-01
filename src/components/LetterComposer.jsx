@@ -1,0 +1,396 @@
+import React, { useRef, useState } from 'react';
+import { DOC_TYPES, generateLetterWithAI } from '../lib/letterGenerator';
+import { exportElementToPng, exportLetterToWord } from '../lib/letterExport';
+
+const LANGUAGES = [
+  { id: 'English', label: 'English', sub: 'English' },
+  { id: 'Amharic', label: 'አማርኛ', sub: 'Amharic' },
+  { id: 'Afaan Oromo', label: 'Afaan Oromoo', sub: 'Afaan Oromo' },
+];
+
+export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit }) {
+  const previewRef = useRef(null);
+
+  const [docType, setDocType] = useState(DOC_TYPES.OFFICIAL_LETTER);
+  const [language, setLanguage] = useState('English');
+  const [refNo, setRefNo] = useState('AWB/ARSI/0062/2027');
+  const [dateStr, setDateStr] = useState('1 January 2027');
+  const [recipientName, setRecipientName] = useState('');
+  const [recipientAddress, setRecipientAddress] = useState('');
+  const [subject, setSubject] = useState('');
+  const [bodyParagraphs, setBodyParagraphs] = useState('Auto');
+  const [pageCount, setPageCount] = useState(1);
+
+  const [generatedText, setGeneratedText] = useState('');
+  const [history, setHistory] = useState([]);
+  const [redoStack, setRedoStack] = useState([]);
+  const [isEditing, setIsEditing] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [statusMsg, setStatusMsg] = useState('');
+
+  const senderName = currentUser?.fullName || currentUser?.name || 'Hussien Hirpo Boke';
+  const senderTitle = currentUser?.roleTitle || 'Branch Manager';
+  const senderBranch = currentUser?.branch || 'Arsi Negele Branch';
+
+  const isMemo = docType === DOC_TYPES.INTER_OFFICE_MEMO;
+
+  async function handleGenerate() {
+    if (!subject.trim()) {
+      setStatusMsg('Please enter a subject or key points first.');
+      return;
+    }
+    setLoading(true);
+    setStatusMsg('');
+    try {
+      const text = await generateLetterWithAI(
+        {
+          docType,
+          language,
+          refNo,
+          dateStr,
+          senderName,
+          senderTitle,
+          senderBranch,
+          recipientName: recipientName.trim(),
+          recipientAddress: recipientAddress.trim(),
+          subject: subject.trim(),
+          bodyParagraphs,
+          pageCount,
+        },
+        onGenerateAi
+      );
+      if (generatedText) setHistory((h) => [...h, generatedText]);
+      setRedoStack([]);
+      setGeneratedText(text);
+      setIsEditing(false);
+      onSaveAudit?.('LETTER_GENERATED', `${docType} (${language}) - ${refNo}`);
+    } catch (err) {
+      setStatusMsg(err?.message || 'Failed to generate letter.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function handleUndo() {
+    if (!history.length) return;
+    const prev = history[history.length - 1];
+    setHistory((h) => h.slice(0, -1));
+    setRedoStack((r) => [...r, generatedText]);
+    setGeneratedText(prev);
+  }
+
+  function handleRedo() {
+    if (!redoStack.length) return;
+    const next = redoStack[redoStack.length - 1];
+    setRedoStack((r) => r.slice(0, -1));
+    setHistory((h) => [...h, generatedText]);
+    setGeneratedText(next);
+  }
+
+  async function handleCopy() {
+    if (!generatedText) return;
+    await navigator.clipboard?.writeText(generatedText);
+    setStatusMsg('Copied to clipboard.');
+  }
+
+  async function handleDownloadPng() {
+    try {
+      await exportElementToPng(previewRef.current, `${refNo.replace(/\W+/g, '_')}.png`);
+      setStatusMsg('PNG downloaded.');
+    } catch (err) {
+      setStatusMsg(err?.message || 'PNG export failed.');
+    }
+  }
+
+  function handleDownloadWord() {
+    exportLetterToWord({
+      title: `${docType} - ${refNo}`,
+      refNo,
+      dateStr,
+      docType,
+      bodyText: generatedText,
+      senderName,
+      senderTitle,
+      senderBranch,
+      filename: `${refNo.replace(/\W+/g, '_')}.doc`,
+    });
+    setStatusMsg('Word file downloaded.');
+  }
+
+  const wordCount = generatedText.trim() ? generatedText.trim().split(/\s+/).length : 0;
+
+  return (
+    <div className="space-y-4">
+      {/* Document Details Card */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-4">
+        <div>
+          <h2 className="text-base font-bold text-[#26399A]">Document details</h2>
+          <p className="text-xs text-slate-500">Sender details come automatically from your profile.</p>
+        </div>
+
+        {/* 1. Document Type */}
+        <div>
+          <label className="block text-xs font-semibold text-slate-700 mb-1">1. Document type</label>
+          <select
+            value={docType}
+            onChange={(e) => setDocType(e.target.value)}
+            className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 focus:border-[#26399A] focus:outline-none"
+          >
+            <option value={DOC_TYPES.OFFICIAL_LETTER}>{DOC_TYPES.OFFICIAL_LETTER}</option>
+            <option value={DOC_TYPES.INTER_OFFICE_MEMO}>{DOC_TYPES.INTER_OFFICE_MEMO}</option>
+          </select>
+        </div>
+
+        {/* 2. Language */}
+        <div>
+          <label className="block text-xs font-semibold text-slate-700 mb-1">2. Language</label>
+          <div className="grid grid-cols-3 gap-2">
+            {LANGUAGES.map((lang) => {
+              const active = language === lang.id;
+              return (
+                <button
+                  key={lang.id}
+                  type="button"
+                  onClick={() => setLanguage(lang.id)}
+                  className={`rounded-xl border px-2 py-2 text-center transition ${
+                    active
+                      ? 'border-[#26399A] bg-[#26399A]/10 text-[#26399A] font-semibold'
+                      : 'border-slate-200 bg-white text-slate-700'
+                  }`}
+                >
+                  <div className="text-xs leading-tight">{lang.label}</div>
+                  <div className="text-[10px] text-slate-500">{lang.sub}</div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* 3 & 4. Ref No & Date */}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">3. Ref. No.</label>
+            <input
+              value={refNo}
+              onChange={(e) => setRefNo(e.target.value)}
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">4. Date</label>
+            <input
+              value={dateStr}
+              onChange={(e) => setDateStr(e.target.value)}
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+            />
+          </div>
+        </div>
+
+        {/* 5. Recipient Name */}
+        <div>
+          <label className="block text-xs font-semibold text-slate-700 mb-1">
+            5. {isMemo ? 'Recipient name (Inter Office Memo)' : 'Recipient name / Concerned officer'}
+          </label>
+          <input
+            value={recipientName}
+            onChange={(e) => setRecipientName(e.target.value)}
+            placeholder={isMemo ? 'e.g., Operations Manager / Credit Officer' : 'e.g., Branch Manager, Shashemene Branch'}
+            className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+          />
+        </div>
+
+        {/* 6. Recipient Address (shown primarily for Official Letter to Branch) */}
+        {!isMemo && (
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">6. Recipient address</label>
+            <input
+              value={recipientAddress}
+              onChange={(e) => setRecipientAddress(e.target.value)}
+              placeholder="Branch / District / City"
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+            />
+          </div>
+        )}
+
+        {/* 7. Subject */}
+        <div>
+          <label className="block text-xs font-semibold text-slate-700 mb-1">7. Subject</label>
+          <textarea
+            rows={4}
+            maxLength={1500}
+            value={subject}
+            onChange={(e) => setSubject(e.target.value)}
+            placeholder={
+              isMemo
+                ? 'State the memo idea, action required, deadlines, and facts...'
+                : 'Describe the official concern, facts, dates, and requested action...'
+            }
+            className="w-full rounded-xl border border-slate-300 p-3 text-sm focus:border-[#26399A] focus:outline-none"
+          />
+          <div className="mt-1 text-right text-[11px] text-slate-400">{subject.length}/1500</div>
+        </div>
+
+        {/* Paragraphs & Pages */}
+        {!isMemo && (
+          <>
+            <div>
+              <div className="text-xs font-semibold text-slate-700 mb-1.5">
+                How many body paragraphs do you need?
+              </div>
+              <div className="grid grid-cols-6 gap-1.5">
+                {[1, 2, 3, 4, 5, 'Auto'].map((val) => (
+                  <button
+                    key={String(val)}
+                    type="button"
+                    onClick={() => setBodyParagraphs(val)}
+                    className={`rounded-lg border py-1.5 text-xs font-medium ${
+                      bodyParagraphs === val
+                        ? 'border-[#26399A] bg-[#26399A] text-white'
+                        : 'border-slate-200 text-slate-700'
+                    }`}
+                  >
+                    {val}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <div className="text-xs font-semibold text-slate-700 mb-1.5">Number of pages</div>
+              <div className="grid grid-cols-5 gap-1.5">
+                {[1, 2, 3, 4, 5].map((num) => (
+                  <button
+                    key={num}
+                    type="button"
+                    onClick={() => setPageCount(num)}
+                    className={`rounded-lg border py-1.5 text-xs font-medium ${
+                      pageCount === num
+                        ? 'border-[#E65100] bg-[#E65100] text-white'
+                        : 'border-slate-200 text-slate-700'
+                    }`}
+                  >
+                    {num}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </>
+        )}
+
+        <button
+          type="button"
+          disabled={loading}
+          onClick={handleGenerate}
+          className="w-full rounded-xl bg-[#26399A] py-3 text-sm font-semibold text-white shadow-sm hover:bg-[#1e2d7a] disabled:opacity-60"
+        >
+          {loading ? 'Generating...' : 'Generate Letter'}
+        </button>
+
+        {statusMsg && <p className="text-xs font-medium text-[#E65100]">{statusMsg}</p>}
+      </div>
+
+      {/* Actions & Export Toolbar */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
+        <div className="flex items-center justify-between text-xs text-slate-500">
+          <span>
+            Generated by <strong className="text-slate-800">{generatedText ? senderName : 'Not generated yet'}</strong>
+          </span>
+          <span>{wordCount} words</span>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={handleUndo} disabled={!history.length} className="rounded-lg border px-3 py-1.5 text-xs disabled:opacity-40">
+            Undo
+          </button>
+          <button type="button" onClick={handleRedo} disabled={!redoStack.length} className="rounded-lg border px-3 py-1.5 text-xs disabled:opacity-40">
+            Redo
+          </button>
+          <button
+            type="button"
+            onClick={() => setIsEditing((v) => !v)}
+            disabled={!generatedText}
+            className="rounded-lg border px-3 py-1.5 text-xs disabled:opacity-40"
+          >
+            {isEditing ? 'Done Editing' : 'Edit text'}
+          </button>
+          <button type="button" onClick={handleCopy} disabled={!generatedText} className="rounded-lg border px-3 py-1.5 text-xs disabled:opacity-40">
+            Copy
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={handleDownloadPng}
+            disabled={!generatedText}
+            className="rounded-xl border border-[#26399A] bg-[#26399A]/5 py-2 text-xs font-semibold text-[#26399A] disabled:opacity-40"
+          >
+            Download PNG
+          </button>
+          <button
+            type="button"
+            onClick={handleDownloadWord}
+            disabled={!generatedText}
+            className="rounded-xl border border-[#E65100] bg-[#E65100]/10 py-2 text-xs font-semibold text-[#E65100] disabled:opacity-40"
+          >
+            Download Word
+          </button>
+        </div>
+      </div>
+
+      {/* Equal-Margin A4 Preview */}
+      <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-slate-100 p-3">
+        <div
+          ref={previewRef}
+          className="mx-auto bg-white text-slate-900 shadow-md"
+          style={{
+            width: '210mm',
+            minHeight: '297mm',
+            padding: '22mm', // Equal left, right, top, and bottom margins
+            boxSizing: 'border-box',
+          }}
+        >
+          {/* Awash Bank Brand Header */}
+          <div className="flex items-start justify-between border-b-2 border-[#E65100] pb-4 mb-6">
+            <div className="flex items-center gap-3">
+              {/* Replace src with your app's Awash Bank logo asset */}
+              <img
+                src="/awash-bank-logo.png"
+                alt="Awash Bank"
+                className="h-12 w-auto object-contain"
+              />
+              <div>
+                <div className="text-lg font-extrabold tracking-tight text-[#26399A]">Awash Bank</div>
+                <div className="text-[11px] font-medium text-[#E65100]">Nurturing Like The River</div>
+              </div>
+            </div>
+            <div className="text-right text-xs text-slate-600">
+              <div className="font-semibold text-[#26399A]">{docType}</div>
+              <div>Ref. No.: {refNo}</div>
+              <div>Date: {dateStr}</div>
+            </div>
+          </div>
+
+          {isEditing ? (
+            <textarea
+              value={generatedText}
+              onChange={(e) => setGeneratedText(e.target.value)}
+              rows={22}
+              className="w-full rounded-lg border border-slate-300 p-3 text-sm leading-relaxed"
+            />
+          ) : (
+            <div className="whitespace-pre-wrap text-[13.5px] leading-[1.65] text-slate-800">
+              {generatedText || 'The A4 document preview will appear here after you press Generate Letter.'}
+            </div>
+          )}
+
+          {/* Footer */}
+          <div className="mt-10 border-t border-slate-200 pt-3 flex items-center justify-between text-[10px] text-slate-500">
+            <span>{senderBranch} · {senderName}</span>
+            <span>Page {pageCount}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
