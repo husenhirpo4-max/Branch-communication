@@ -27,21 +27,45 @@ export function writeLocal(key, value) {
 export async function loadUsersFromSupabase() {
   if (!supabase) return null;
   try {
-    const { data, error } = await supabase
+    let data = null;
+    let error = null;
+
+    const primary = await supabase
       .from('bf_users')
-      .select('username,password,full_name,branch_name,contact,position,role,active')
+      .select(
+        'username,password,full_name,branch_name,contact,position,role,active,must_change_password'
+      )
       .eq('active', true);
+
+    if (primary.error) {
+      const fallback = await supabase
+        .from('bf_users')
+        .select('username,password,full_name,branch_name,contact,position,role,active')
+        .eq('active', true);
+      data = fallback.data;
+      error = fallback.error;
+    } else {
+      data = primary.data;
+      error = primary.error;
+    }
+
     if (error || !Array.isArray(data) || data.length === 0) return null;
-    return data.map((row) => ({
-      username: row.username,
-      password: row.password,
-      fullName: row.full_name || row.username,
-      branch: row.branch_name || 'Arsi Negele',
-      contact: row.contact || '',
-      position: row.position || 'Branch Staff',
-      role: row.role || 'user',
-      active: row.active !== false,
-    }));
+    return data.map((row) => {
+      const role = row.role || 'user';
+      const isAdmin =
+        role === 'super_admin' || String(row.username || '').toLowerCase() === 'hussienh';
+      return {
+        username: row.username,
+        password: row.password,
+        fullName: row.full_name || row.username,
+        branch: row.branch_name || 'Arsi Negele',
+        contact: row.contact || '',
+        position: row.position || 'Branch Staff',
+        role,
+        active: row.active !== false,
+        mustChangePassword: isAdmin ? false : Boolean(row.must_change_password),
+      };
+    });
   } catch {
     return null;
   }
@@ -49,19 +73,34 @@ export async function loadUsersFromSupabase() {
 
 export async function upsertUserToSupabase(user) {
   if (!supabase) return { synced: false };
+  const isAdmin =
+    user.role === 'super_admin' || String(user.username || '').toLowerCase() === 'hussienh';
+  const mustChangePassword = isAdmin ? false : Boolean(user.mustChangePassword);
+
+  const baseRow = {
+    username: user.username,
+    password: user.password,
+    full_name: user.fullName || user.username,
+    branch_name: user.branch || 'Arsi Negele',
+    contact: user.contact || '',
+    position: user.position || 'Branch Staff',
+    role: user.role || 'user',
+    active: true,
+  };
+
   try {
-    const row = {
-      username: user.username,
-      password: user.password,
-      full_name: user.fullName || user.username,
-      branch_name: user.branch || 'Arsi Negele',
-      contact: user.contact || '',
-      position: user.position || 'Branch Staff',
-      role: user.role || 'user',
-      active: true,
-    };
-    const { error } = await supabase.from('bf_users').upsert(row, { onConflict: 'username' });
-    return { synced: !error, error };
+    const { error } = await supabase
+      .from('bf_users')
+      .upsert({ ...baseRow, must_change_password: mustChangePassword }, { onConflict: 'username' });
+
+    if (error) {
+      // Fallback if the `must_change_password` column has not been added to `bf_users` yet
+      const retry = await supabase
+        .from('bf_users')
+        .upsert(baseRow, { onConflict: 'username' });
+      return { synced: !retry.error, error: retry.error };
+    }
+    return { synced: true, error: null };
   } catch (error) {
     return { synced: false, error };
   }
@@ -91,7 +130,9 @@ export async function loadPostsFromSupabase() {
         author: row.author_username || 'hussienh',
         body: row.content || '',
         createdAt: row.inserted_at ? new Date(row.inserted_at).getTime() : Date.now(),
-        expiresAt: row.expires_at ? new Date(row.expires_at).getTime() : Date.now() + 7 * 24 * 3600 * 1000,
+        expiresAt: row.expires_at
+          ? new Date(row.expires_at).getTime()
+          : Date.now() + 7 * 24 * 3600 * 1000,
         reactions:
           row.reactions && typeof row.reactions === 'object'
             ? {
