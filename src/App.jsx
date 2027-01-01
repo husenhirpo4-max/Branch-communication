@@ -23,6 +23,7 @@ const STORAGE_POSTS = 'bc_v32_posts';
 const STORAGE_LOGS = 'bc_v32_logs';
 const STORAGE_SESSION = 'bc_v32_session';
 const STORAGE_COMMITMENTS = 'bc_v32_commitments';
+const PASSWORD_LENGTH = 4;
 
 const EXPIRY_OPTIONS = [
   { label: '1 Hour', ms: 1 * 3600 * 1000 },
@@ -47,7 +48,7 @@ const DEFAULT_USERS = [
   },
   {
     username: 'staff.user',
-    password: 'User123!',
+    password: '1234',
     fullName: 'Branch Staff',
     branch: 'Arsi Negele',
     contact: '0911000000',
@@ -102,7 +103,7 @@ export default function App() {
         map.set(key, {
           ...u,
           username: 'hussienh',
-          password: '4105',
+          password: String(u.password || '4105').trim(),
           role: 'super_admin',
           mustChangePassword: false,
         });
@@ -135,6 +136,14 @@ export default function App() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [passwordError, setPasswordError] = useState('');
   const [isSavingPassword, setIsSavingPassword] = useState(false);
+
+  // Anytime profile password change state
+  const [currentPasswordInput, setCurrentPasswordInput] = useState('');
+  const [profileNewPassword, setProfileNewPassword] = useState('');
+  const [profileConfirmPassword, setProfileConfirmPassword] = useState('');
+  const [profilePasswordError, setProfilePasswordError] = useState('');
+  const [profilePasswordSavedMsg, setProfilePasswordSavedMsg] = useState('');
+  const [isUpdatingProfilePassword, setIsUpdatingProfilePassword] = useState(false);
 
   // Super Admin password reset state
   const [resetTargetUsername, setResetTargetUsername] = useState('');
@@ -213,6 +222,11 @@ export default function App() {
     setProfileContact(currentUser.contact || '');
     setProfileBranch(currentUser.branch || 'Arsi Negele');
     setProfileSavedMsg('');
+    setCurrentPasswordInput('');
+    setProfileNewPassword('');
+    setProfileConfirmPassword('');
+    setProfilePasswordError('');
+    setProfilePasswordSavedMsg('');
   }, [currentUser?.username, currentUser?.fullName, currentUser?.contact, currentUser?.branch]);
 
   useEffect(() => {
@@ -243,10 +257,11 @@ export default function App() {
           for (const ru of remoteUsers) {
             const key = String(ru.username || '').toLowerCase();
             if (key === 'hussienh') {
+              const existingAdmin = map.get(key);
               map.set(key, {
                 ...ru,
                 username: 'hussienh',
-                password: '4105',
+                password: String(existingAdmin?.password || ru.password || '4105').trim(),
                 role: 'super_admin',
                 mustChangePassword: false,
               });
@@ -354,40 +369,35 @@ export default function App() {
     e.preventDefault();
     const normUser = loginUsername.trim().toLowerCase();
     const normPass = loginPassword.trim();
-    if (normUser === 'hussienh' && normPass === '4105') {
-      const adminUser =
-        users.find((u) => u.username.toLowerCase() === 'hussienh') || DEFAULT_USERS[0];
-      setLoginError('');
-      setCurrentUser({
-        ...adminUser,
-        username: 'hussienh',
-        password: '4105',
-        role: 'super_admin',
-        mustChangePassword: false,
-      });
-      setPostType('Announcements');
-      setActiveTab('dash');
-      return;
-    }
     const found = users.find(
       (u) =>
         u.username.toLowerCase() === normUser &&
         String(u.password ?? '').trim() === normPass
     );
+
     if (!found) {
       setLoginError('Invalid username or password.');
       return;
     }
+
+    const isAdmin =
+      found.role === 'super_admin' || found.username.toLowerCase() === 'hussienh';
+    const loggedInUser = isAdmin
+      ? { ...found, username: 'hussienh', role: 'super_admin', mustChangePassword: false }
+      : found;
+
     setLoginError('');
     setNewPassword('');
     setConfirmPassword('');
     setPasswordError('');
-    setCurrentUser(found);
-    if (found.mustChangePassword) {
+    setCurrentUser(loggedInUser);
+
+    if (loggedInUser.mustChangePassword && !isAdmin) {
       return;
     }
-    setPostType('Rtgs');
-    setActiveTab('feed');
+
+    setPostType(isAdmin ? 'Announcements' : 'Rtgs');
+    setActiveTab(isAdmin ? 'dash' : 'feed');
   };
 
   const handleCompleteForcedPasswordChange = async (e) => {
@@ -397,8 +407,8 @@ export default function App() {
     const trimmed = newPassword.trim();
     const confirm = confirmPassword.trim();
 
-    if (trimmed.length < 6) {
-      setPasswordError('New password must be at least 6 characters.');
+    if (trimmed.length !== PASSWORD_LENGTH) {
+      setPasswordError('Password must be exactly 4 characters.');
       return;
     }
     if (trimmed !== confirm) {
@@ -434,6 +444,59 @@ export default function App() {
       setActiveTab(updatedUser.role === 'super_admin' ? 'dash' : 'feed');
     } finally {
       setIsSavingPassword(false);
+    }
+  };
+
+  const handleChangeOwnPassword = async (e) => {
+    e.preventDefault();
+    if (!currentUser || isUpdatingProfilePassword) return;
+
+    const curr = currentPasswordInput.trim();
+    const next = profileNewPassword.trim();
+    const confirm = profileConfirmPassword.trim();
+
+    if (curr !== String(currentUser.password ?? '').trim()) {
+      setProfilePasswordError('Current password is incorrect.');
+      return;
+    }
+    if (next.length !== PASSWORD_LENGTH) {
+      setProfilePasswordError('New password must be exactly 4 characters.');
+      return;
+    }
+    if (next !== confirm) {
+      setProfilePasswordError('New passwords do not match.');
+      return;
+    }
+    if (next === curr) {
+      setProfilePasswordError('Choose a new password different from your current one.');
+      return;
+    }
+
+    setIsUpdatingProfilePassword(true);
+    setProfilePasswordError('');
+    setProfilePasswordSavedMsg('');
+    try {
+      const updatedUser = {
+        ...currentUser,
+        password: next,
+        mustChangePassword: false,
+      };
+      setCurrentUser(updatedUser);
+      setUsers((prev) =>
+        prev.map((u) =>
+          u.username.toLowerCase() === updatedUser.username.toLowerCase()
+            ? { ...u, password: next, mustChangePassword: false }
+            : u
+        )
+      );
+      await upsertUserToSupabase(updatedUser);
+      addLog('CHANGE_PASSWORD', `Changed password for @${updatedUser.username}`);
+      setCurrentPasswordInput('');
+      setProfileNewPassword('');
+      setProfileConfirmPassword('');
+      setProfilePasswordSavedMsg('Password updated. Use it on your next sign-in.');
+    } finally {
+      setIsUpdatingProfilePassword(false);
     }
   };
 
@@ -759,8 +822,8 @@ export default function App() {
     const clean = String(username || '').trim().toLowerCase();
     const nextPass = String(tempPassword || '').trim();
     if (!clean || clean === 'hussienh') return;
-    if (nextPass.length < 6) {
-      setAdminPasswordNotice('Temporary password must be at least 6 characters.');
+    if (nextPass.length !== PASSWORD_LENGTH) {
+      setAdminPasswordNotice('Temporary password must be exactly 4 characters.');
       return;
     }
 
@@ -908,9 +971,10 @@ export default function App() {
             <label className="block text-xs font-semibold text-slate-700 mb-1">Password</label>
             <input
               type="password"
+              maxLength={PASSWORD_LENGTH}
               value={loginPassword}
               onChange={(e) => setLoginPassword(e.target.value)}
-              placeholder="Enter password"
+              placeholder="Enter 4-character password"
               className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-base text-slate-900 select-text"
             />
           </div>
@@ -942,8 +1006,9 @@ export default function App() {
           <div className="space-y-1">
             <h1 className="text-base font-extrabold text-[#26399A]">Change Password Required</h1>
             <p className="text-xs text-slate-600">
-              Set a new password for <span className="font-semibold">@{currentUser.username}</span>{' '}
-              before continuing. You must use this password on your next sign-in.
+              Set a 4-character password for{' '}
+              <span className="font-semibold">@{currentUser.username}</span> before continuing. You
+              must use this password on your next sign-in.
             </p>
           </div>
 
@@ -957,12 +1022,13 @@ export default function App() {
             </label>
             <input
               type="password"
+              maxLength={PASSWORD_LENGTH}
               value={newPassword}
               onChange={(e) => {
                 setNewPassword(e.target.value);
                 setPasswordError('');
               }}
-              placeholder="At least 6 characters"
+              placeholder="Exactly 4 characters"
               className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-base text-slate-900 select-text"
             />
           </div>
@@ -973,12 +1039,13 @@ export default function App() {
             </label>
             <input
               type="password"
+              maxLength={PASSWORD_LENGTH}
               value={confirmPassword}
               onChange={(e) => {
                 setConfirmPassword(e.target.value);
                 setPasswordError('');
               }}
-              placeholder="Re-enter new password"
+              placeholder="Re-enter 4 characters"
               className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-base text-slate-900 select-text"
             />
           </div>
@@ -1389,9 +1456,10 @@ export default function App() {
                       <div className="flex items-center gap-2">
                         <input
                           type="password"
+                          maxLength={PASSWORD_LENGTH}
                           value={resetTempPassword}
                           onChange={(e) => setResetTempPassword(e.target.value)}
-                          placeholder="New temporary password (min 6 chars)"
+                          placeholder="4-character temporary password"
                           className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs text-slate-900 select-text"
                         />
                         <button
@@ -1491,6 +1559,85 @@ export default function App() {
                 Save Profile
               </button>
             </form>
+
+            <div className="border-t border-slate-100 pt-4 space-y-3">
+              <div className="text-sm font-bold text-[#26399A]">Change Password</div>
+
+              {profilePasswordError && (
+                <div className="rounded-xl bg-red-50 px-3 py-2 text-xs text-red-700">
+                  {profilePasswordError}
+                </div>
+              )}
+              {profilePasswordSavedMsg && (
+                <div className="rounded-xl bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-700">
+                  {profilePasswordSavedMsg}
+                </div>
+              )}
+
+              <form onSubmit={handleChangeOwnPassword} className="space-y-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Current Password
+                  </label>
+                  <input
+                    type="password"
+                    maxLength={PASSWORD_LENGTH}
+                    value={currentPasswordInput}
+                    onChange={(e) => {
+                      setCurrentPasswordInput(e.target.value);
+                      setProfilePasswordError('');
+                      setProfilePasswordSavedMsg('');
+                    }}
+                    placeholder="4 characters"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-base text-slate-900 select-text"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    New Password
+                  </label>
+                  <input
+                    type="password"
+                    maxLength={PASSWORD_LENGTH}
+                    value={profileNewPassword}
+                    onChange={(e) => {
+                      setProfileNewPassword(e.target.value);
+                      setProfilePasswordError('');
+                      setProfilePasswordSavedMsg('');
+                    }}
+                    placeholder="4 characters"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-base text-slate-900 select-text"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Confirm New Password
+                  </label>
+                  <input
+                    type="password"
+                    maxLength={PASSWORD_LENGTH}
+                    value={profileConfirmPassword}
+                    onChange={(e) => {
+                      setProfileConfirmPassword(e.target.value);
+                      setProfilePasswordError('');
+                      setProfilePasswordSavedMsg('');
+                    }}
+                    placeholder="Re-enter 4 characters"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-base text-slate-900 select-text"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isUpdatingProfilePassword}
+                  className="w-full rounded-xl bg-[#E65100] py-2.5 text-sm font-semibold text-white hover:bg-[#cc4700] disabled:opacity-60"
+                >
+                  {isUpdatingProfilePassword ? 'Updating...' : 'Update Password'}
+                </button>
+              </form>
+            </div>
           </section>
         )}
       </main>
