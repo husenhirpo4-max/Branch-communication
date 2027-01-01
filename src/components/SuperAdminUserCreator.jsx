@@ -4,6 +4,7 @@ export default function SuperAdminUserCreator({ users = [], onCreateUser }) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
+  const [position, setPosition] = useState('');
   const [branch, setBranch] = useState('Arsi Negele');
   const [contact, setContact] = useState('');
   const [role, setRole] = useState('user');
@@ -18,11 +19,14 @@ export default function SuperAdminUserCreator({ users = [], onCreateUser }) {
       return;
     }
 
+    const cleanPosition = position.trim();
     const effectiveRole = cleanUsername === 'hussienh' ? 'super_admin' : role;
     onCreateUser?.({
       username: cleanUsername,
       password: cleanPassword,
       fullName: fullName.trim() || cleanUsername,
+      position: cleanPosition,
+      roleTitle: cleanPosition,
       branch: branch.trim() || 'Arsi Negele',
       contact: contact.trim(),
       role: effectiveRole,
@@ -36,6 +40,7 @@ export default function SuperAdminUserCreator({ users = [], onCreateUser }) {
     setUsername('');
     setPassword('');
     setFullName('');
+    setPosition('');
     setContact('');
     setRole('user');
   };
@@ -88,6 +93,19 @@ export default function SuperAdminUserCreator({ users = [], onCreateUser }) {
         </div>
 
         <div>
+          <label className="block text-xs font-semibold text-slate-700 mb-1">
+            Position / Role Title
+          </label>
+          <input
+            type="text"
+            value={position}
+            onChange={(e) => setPosition(e.target.value)}
+            placeholder="e.g., Branch Manager, Customer Service Officer"
+            className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#26399A] focus:outline-none"
+          />
+        </div>
+
+        <div>
           <label className="block text-xs font-semibold text-slate-700 mb-1">Branch</label>
           <input
             value={branch}
@@ -107,7 +125,7 @@ export default function SuperAdminUserCreator({ users = [], onCreateUser }) {
           />
         </div>
 
-        <div>
+        <div className="sm:col-span-2">
           <label className="block text-xs font-semibold text-slate-700 mb-1">Role</label>
           <select
             value={username.trim().toLowerCase() === 'hussienh' ? 'super_admin' : role}
@@ -135,6 +153,7 @@ export default function SuperAdminUserCreator({ users = [], onCreateUser }) {
         <div className="space-y-1.5 max-h-48 overflow-y-auto">
           {users.map((u) => {
             const isAdmin = u.role === 'super_admin' || u.username === 'hussienh';
+            const userPosition = u.position || u.roleTitle || '';
             return (
               <div
                 key={u.username}
@@ -142,7 +161,11 @@ export default function SuperAdminUserCreator({ users = [], onCreateUser }) {
               >
                 <div>
                   <span className="font-bold text-[#26399A]">@{u.username}</span>
-                  <span className="text-slate-600"> · {u.fullName || 'User'} · {u.branch || 'Arsi Negele'}</span>
+                  <span className="text-slate-600">
+                    {' '}
+                    · {u.fullName || 'User'}
+                    {userPosition ? ` · ${userPosition}` : ''} · {u.branch || 'Arsi Negele'}
+                  </span>
                 </div>
                 <span
                   className={`rounded-full px-2 py-0.5 font-semibold ${
