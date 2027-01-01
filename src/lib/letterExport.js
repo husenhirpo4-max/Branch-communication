@@ -15,6 +15,28 @@ const STAMP_CANDIDATES = [
 const A4_WIDTH_PX = 794;
 const A4_HEIGHT_PX = 1123;
 
+// +25% over 41px / 125px
+const LOGO_MAX_W_PX = 156;
+const LOGO_MAX_H_PX = 51;
+const LOGO_WORD_PT = 36;
+
+export function resolveSenderProfile(user = {}) {
+  if (!user || typeof user !== 'object') {
+    return { senderName: '', senderTitle: '', senderBranch: '' };
+  }
+  const senderName = String(
+    user.fullName || user.name || user.displayName || ''
+  ).trim();
+  const senderTitle = String(
+    user.position || user.roleTitle || user.jobTitle || user.title || ''
+  ).trim();
+  const senderBranch = String(
+    user.branch || user.branchName || user.unit || user.department || ''
+  ).trim();
+
+  return { senderName, senderTitle, senderBranch };
+}
+
 export function buildProfileFooter(user = {}) {
   if (!user || typeof user !== 'object') {
     return 'South Region · Awash Bank s.c · Arsi Negele · Tel: 0916820186 · Email: hussienh@awashbank.com · Addis Hawassa Road';
@@ -26,7 +48,7 @@ export function buildProfileFooter(user = {}) {
   const parts = [];
   const region = user.region || user.zone || 'South Region';
   const bankName = user.bankName || 'Awash Bank s.c';
-  const branch = user.branch || user.branchName;
+  const branch = user.branch || user.branchName || user.unit;
   const phone = user.phone || user.mobile || user.tel;
   const email = user.email;
   const address = user.address || user.street || user.location;
@@ -153,6 +175,17 @@ async function loadImageElement(src) {
   }
 }
 
+function blobToDataUrl(blob) {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onloadend = () =>
+      resolve(typeof reader.result === 'string' ? reader.result : null);
+    reader.onerror = () => resolve(null);
+    reader.readAsDataURL(blob);
+  });
+}
+
+// Preserves original file encoding (HD) instead of re-encoding through canvas
 async function loadAssetAsDataUrl(candidates = []) {
   for (const rawPath of candidates) {
     const urls = [rawPath];
@@ -166,13 +199,7 @@ async function loadAssetAsDataUrl(candidates = []) {
         if (res.ok) {
           const blob = await res.blob();
           if (blob.size > 0) {
-            const dataUrl = await new Promise((resolve) => {
-              const reader = new FileReader();
-              reader.onloadend = () =>
-                resolve(typeof reader.result === 'string' ? reader.result : null);
-              reader.onerror = () => resolve(null);
-              reader.readAsDataURL(blob);
-            });
+            const dataUrl = await blobToDataUrl(blob);
             if (dataUrl && dataUrl.startsWith('data:image/')) {
               const check = await loadImageElement(dataUrl);
               if (check) return dataUrl;
@@ -184,18 +211,7 @@ async function loadAssetAsDataUrl(candidates = []) {
       }
 
       const img = await loadImageElement(url);
-      if (img) {
-        try {
-          const c = document.createElement('canvas');
-          c.width = img.naturalWidth;
-          c.height = img.naturalHeight;
-          const ctx = c.getContext('2d');
-          ctx?.drawImage(img, 0, 0);
-          return c.toDataURL('image/png');
-        } catch {
-          return url;
-        }
-      }
+      if (img) return url;
     }
   }
   return null;
@@ -212,6 +228,8 @@ async function removeWhiteBackgroundToDataUrl(src, threshold = 235) {
     const ctx = canvas.getContext('2d');
     if (!ctx) return src;
 
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(img, 0, 0);
     const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
     const data = imageData.data;
@@ -259,6 +277,8 @@ function drawFittedImage(ctx, img, x, y, maxW, maxH, alignRight = false) {
   const w = img.naturalWidth * ratio;
   const h = img.naturalHeight * ratio;
   const drawX = alignRight ? x + (maxW - w) : x;
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(img, drawX, y, w, h);
 }
 
@@ -296,8 +316,8 @@ async function renderDirectCanvasFallback(params, logoData, stampData) {
   const stampImg = await loadImageElement(stampData);
 
   if (logoImg) {
-    drawFittedImage(ctx, logoImg, A4_WIDTH_PX - padX - 120, y, 120, 41, true);
-    y += 51;
+    drawFittedImage(ctx, logoImg, A4_WIDTH_PX - padX - LOGO_MAX_W_PX, y, LOGO_MAX_W_PX, LOGO_MAX_H_PX, true);
+    y += LOGO_MAX_H_PX + 14;
   }
 
   ctx.fillStyle = '#111827';
@@ -305,8 +325,9 @@ async function renderDirectCanvasFallback(params, logoData, stampData) {
 
   const drawRightMeta = (label, value) => {
     const valText = value || '—';
-    const valW = ctx.measureText(valText).width;
     const xRight = A4_WIDTH_PX - padX;
+    ctx.font = '14px "Times New Roman", Georgia, serif';
+    const valW = ctx.measureText(valText).width;
     ctx.font = 'bold 14px "Times New Roman", Georgia, serif';
     ctx.fillText(label, xRight - valW - 6, y);
     ctx.font = '14px "Times New Roman", Georgia, serif';
@@ -421,7 +442,13 @@ async function renderDirectCanvasFallback(params, logoData, stampData) {
   return canvas.toDataURL('image/png');
 }
 
-async function stampLogoAndStampOntoPng(pngDataUrl, params, logoData, stampData, stampRect = null) {
+async function compositeAssetsOntoPng(
+  pngDataUrl,
+  params,
+  logoData,
+  stampData,
+  { logoRect = null, stampRect = null } = {}
+) {
   const [baseImg, logoImg, stampImg] = await Promise.all([
     loadImageElement(pngDataUrl),
     loadImageElement(logoData),
@@ -440,23 +467,27 @@ async function stampLogoAndStampOntoPng(pngDataUrl, params, logoData, stampData,
     return await renderDirectCanvasFallback(params, logoData, stampData);
   }
 
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(baseImg, 0, 0);
 
   const scaleX = canvas.width / A4_WIDTH_PX;
   const scaleY = canvas.height / A4_HEIGHT_PX;
 
-  if (logoImg) {
-    const maxW = 125 * scaleX;
-    const maxH = 41 * scaleY;
-    const ratio = Math.min(maxW / logoImg.naturalWidth, maxH / logoImg.naturalHeight);
+  // Draw logo strictly inside its measured slot so it never overlaps Ref. No.
+  if (logoImg && logoRect) {
+    const slotW = logoRect.width * scaleX;
+    const slotH = logoRect.height * scaleY;
+    const ratio = Math.min(slotW / logoImg.naturalWidth, slotH / logoImg.naturalHeight);
     const drawW = logoImg.naturalWidth * ratio;
     const drawH = logoImg.naturalHeight * ratio;
-    const drawX = (A4_WIDTH_PX - 82) * scaleX - drawW;
-    const drawY = 54 * scaleY;
+    const drawX = (logoRect.left + logoRect.width) * scaleX - drawW;
+    const drawY = logoRect.top * scaleY + (slotH - drawH) / 2;
 
     ctx.save();
+    ctx.globalCompositeOperation = 'source-over';
     ctx.fillStyle = '#ffffff';
-    ctx.fillRect(drawX - 4, drawY - 4, drawW + 8, drawH + 8);
+    ctx.fillRect(logoRect.left * scaleX, logoRect.top * scaleY, slotW, slotH);
     ctx.drawImage(logoImg, drawX, drawY, drawW, drawH);
     ctx.restore();
   }
@@ -501,7 +532,7 @@ async function renderA4PngDataUrl(params) {
   const recipientHtml = isMemo
     ? `<div style="margin-bottom:18px;font-size:15px;line-height:1.45;">
          <div><strong>TO:</strong> ${escapeHtml(params.recipientName || 'Concerned Staff')}</div>
-         <div><strong>FROM:</strong> ${escapeHtml(params.senderName)} (${escapeHtml(params.senderTitle)})</div>
+         <div><strong>FROM:</strong> ${escapeHtml(params.senderName)}${params.senderTitle ? ` (${escapeHtml(params.senderTitle)})` : ''}</div>
        </div>`
     : `<div style="margin-bottom:18px;font-size:15px;line-height:1.4;">
          <div style="font-weight:700;">${escapeHtml(params.recipientName || 'Concerned Official')}</div>
@@ -525,8 +556,10 @@ async function renderA4PngDataUrl(params) {
     <div style="width:${A4_WIDTH_PX}px;min-height:${A4_HEIGHT_PX}px;padding:56px 82px 48px 82px;box-sizing:border-box;display:flex;flex-direction:column;justify-content:space-between;background:#ffffff;color:#111827;font-family:'Times New Roman',Georgia,serif;">
       <div>
         <div style="display:flex;flex-direction:column;align-items:flex-end;margin-bottom:26px;">
-          ${logoData ? `<img src="${escapeHtml(logoData)}" alt="Awash Bank" style="height:41px;width:auto;object-fit:contain;display:block;" />` : ''}
-          <div style="margin-top:8px;text-align:right;font-size:14px;line-height:1.55;">
+          <div data-logo-slot="true" style="height:${LOGO_MAX_H_PX}px;max-width:${LOGO_MAX_W_PX}px;display:flex;align-items:center;justify-content:flex-end;">
+            ${logoData ? `<img src="${escapeHtml(logoData)}" alt="Awash Bank" style="height:${LOGO_MAX_H_PX}px;width:auto;object-fit:contain;display:block;" />` : ''}
+          </div>
+          <div style="margin-top:12px;text-align:right;font-size:14px;line-height:1.55;">
             <div><strong>Ref. No.:</strong> <span style="text-decoration:underline;text-underline-offset:3px;">${escapeHtml(params.refNo || '—')}</span></div>
             <div><strong>Date:</strong> <span style="text-decoration:underline;text-underline-offset:3px;">${escapeHtml(params.dateStr || '—')}</span></div>
           </div>
@@ -540,8 +573,8 @@ async function renderA4PngDataUrl(params) {
             ${stampData ? `<img src="${escapeHtml(stampData)}" alt="Stamp and Signature" style="height:74px;width:auto;object-fit:contain;display:block;" />` : ''}
           </div>
           <div style="font-weight:700;">${escapeHtml(params.senderName)}</div>
-          <div>${escapeHtml(params.senderTitle)}</div>
-          <div>${escapeHtml(params.senderBranch)}</div>
+          ${params.senderTitle ? `<div>${escapeHtml(params.senderTitle)}</div>` : ''}
+          ${params.senderBranch ? `<div>${escapeHtml(params.senderBranch)}</div>` : ''}
         </div>
       </div>
       <div style="margin-top:28px;border-top:1px solid #9ca3af;padding-top:8px;text-align:center;font-size:11px;color:#374151;">
@@ -555,16 +588,20 @@ async function renderA4PngDataUrl(params) {
   try {
     const pageEl = host.firstElementChild;
     const pageBox = pageEl.getBoundingClientRect();
-    const slotEl = pageEl.querySelector('[data-stamp-slot="true"]');
-    const slotBox = slotEl?.getBoundingClientRect();
-    const stampRect = slotBox
-      ? {
-          left: slotBox.left - pageBox.left,
-          top: slotBox.top - pageBox.top,
-          width: slotBox.width,
-          height: slotBox.height,
-        }
-      : null;
+
+    const toRelativeRect = (el) => {
+      if (!el) return null;
+      const box = el.getBoundingClientRect();
+      return {
+        left: box.left - pageBox.left,
+        top: box.top - pageBox.top,
+        width: box.width,
+        height: box.height,
+      };
+    };
+
+    const logoRect = toRelativeRect(pageEl.querySelector('[data-logo-slot="true"]'));
+    const stampRect = toRelativeRect(pageEl.querySelector('[data-stamp-slot="true"]'));
 
     const imgs = Array.from(host.querySelectorAll('img'));
     await Promise.all(
@@ -582,13 +619,16 @@ async function renderA4PngDataUrl(params) {
     const { toPng } = await import('html-to-image');
     const rawDataUrl = await toPng(pageEl, {
       cacheBust: true,
-      pixelRatio: 2,
+      pixelRatio: 3,
       backgroundColor: '#ffffff',
       width: A4_WIDTH_PX,
       height: A4_HEIGHT_PX,
     });
 
-    return await stampLogoAndStampOntoPng(rawDataUrl, params, logoData, stampData, stampRect);
+    return await compositeAssetsOntoPng(rawDataUrl, params, logoData, stampData, {
+      logoRect,
+      stampRect,
+    });
   } catch {
     return await renderDirectCanvasFallback(params, logoData, stampData);
   } finally {
@@ -661,7 +701,7 @@ export async function exportLetterToWord({
 
   const recipientBlock =
     docType === 'Inter Office Memo'
-      ? `<div class="recipient"><div><strong>TO:</strong> ${escapeHtml(recipientName || 'Concerned Staff')}</div><div><strong>FROM:</strong> ${escapeHtml(senderName)} (${escapeHtml(senderTitle)})</div></div>`
+      ? `<div class="recipient"><div><strong>TO:</strong> ${escapeHtml(recipientName || 'Concerned Staff')}</div><div><strong>FROM:</strong> ${escapeHtml(senderName)}${senderTitle ? ` (${escapeHtml(senderTitle)})` : ''}</div></div>`
       : `<div class="recipient"><div style="font-weight:700;">${escapeHtml(recipientName || 'Concerned Official')}</div>${recipientAddress ? `<div>${escapeHtml(recipientAddress)}</div>` : ''}</div>`;
 
   const html = `<!DOCTYPE html>
@@ -673,8 +713,8 @@ export async function exportLetterToWord({
   @page { size: A4; margin: 16mm 22mm 16mm 22mm; }
   body { font-family: "Times New Roman", Georgia, serif; color: #111827; font-size: 11pt; margin: 0; }
   .header-table { width: 100%; border-collapse: collapse; margin-bottom: 16pt; }
-  .logo-img { height: 29pt; width: auto; }
-  .meta { margin-top: 6pt; font-size: 10pt; line-height: 1.45; }
+  .logo-img { height: ${LOGO_WORD_PT}pt; width: auto; }
+  .meta { margin-top: 8pt; font-size: 10pt; line-height: 1.45; }
   .recipient { margin-bottom: 12pt; line-height: 1.35; }
   .subject { margin: 0 0 12pt 0; font-weight: 700; }
   .subject u { text-decoration: underline; text-underline-offset: 3px; }
@@ -702,8 +742,8 @@ export async function exportLetterToWord({
     <div>Sincerely,</div>
     ${stampData ? `<img src="${escapeHtml(stampData)}" alt="Stamp and Signature" class="stamp-img" />` : ''}
     <div style="font-weight:700;">${escapeHtml(senderName)}</div>
-    <div>${escapeHtml(senderTitle)}</div>
-    <div>${escapeHtml(senderBranch)}</div>
+    ${senderTitle ? `<div>${escapeHtml(senderTitle)}</div>` : ''}
+    ${senderBranch ? `<div>${escapeHtml(senderBranch)}</div>` : ''}
   </div>
   <div class="footer">${escapeHtml(footerText)}</div>
 </body>
