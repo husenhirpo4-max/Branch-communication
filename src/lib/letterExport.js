@@ -1,3 +1,5 @@
+import { sanitizeLetterBody } from './letterGenerator';
+
 const LOGO_PATH = '/banks/awash-bank.png';
 const STAMP_PATH = '/banks/stamp.PNG';
 
@@ -8,7 +10,8 @@ async function fetchAsDataUrl(path) {
     const blob = await res.blob();
     return await new Promise((resolve) => {
       const reader = new FileReader();
-      reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+      reader.onloadend = () =>
+        resolve(typeof reader.result === 'string' ? reader.result : null);
       reader.onerror = () => resolve(null);
       reader.readAsDataURL(blob);
     });
@@ -25,15 +28,18 @@ async function prepareImagesForExport(container) {
   await Promise.all(
     imgs.map(async (img) => {
       const src = img.getAttribute('src') || '';
-      if (src.startsWith('data:')) {
+      if (!src || src.startsWith('data:')) {
         if (img.decode) await img.decode().catch(() => {});
         return;
       }
+
       const dataUrl = await fetchAsDataUrl(src);
       if (dataUrl) {
         restores.push([img, src]);
         img.setAttribute('src', dataUrl);
+        img.style.display = '';
       }
+
       if (!img.complete) {
         await new Promise((resolve) => {
           img.addEventListener('load', resolve, { once: true });
@@ -103,7 +109,8 @@ export async function exportLetterToWord({
   const logoData = (await fetchAsDataUrl(LOGO_PATH)) || `${origin}${LOGO_PATH}`;
   const stampData = (await fetchAsDataUrl(STAMP_PATH)) || `${origin}${STAMP_PATH}`;
 
-  const paragraphs = String(bodyText || '')
+  const cleanBody = sanitizeLetterBody(bodyText);
+  const paragraphs = cleanBody
     .split(/\n{2,}/)
     .map((p) => p.trim())
     .filter(Boolean)
