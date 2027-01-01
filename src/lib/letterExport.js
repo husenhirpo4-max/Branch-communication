@@ -296,8 +296,8 @@ async function renderDirectCanvasFallback(params, logoData, stampData) {
   const stampImg = await loadImageElement(stampData);
 
   if (logoImg) {
-    drawFittedImage(ctx, logoImg, A4_WIDTH_PX - padX - 240, y, 240, 82, true);
-    y += 92;
+    drawFittedImage(ctx, logoImg, A4_WIDTH_PX - padX - 120, y, 120, 41, true);
+    y += 51;
   }
 
   ctx.fillStyle = '#111827';
@@ -446,8 +446,8 @@ async function stampLogoAndStampOntoPng(pngDataUrl, params, logoData, stampData,
   const scaleY = canvas.height / A4_HEIGHT_PX;
 
   if (logoImg) {
-    const maxW = 250 * scaleX;
-    const maxH = 82 * scaleY;
+    const maxW = 125 * scaleX;
+    const maxH = 41 * scaleY;
     const ratio = Math.min(maxW / logoImg.naturalWidth, maxH / logoImg.naturalHeight);
     const drawW = logoImg.naturalWidth * ratio;
     const drawH = logoImg.naturalHeight * ratio;
@@ -525,7 +525,7 @@ async function renderA4PngDataUrl(params) {
     <div style="width:${A4_WIDTH_PX}px;min-height:${A4_HEIGHT_PX}px;padding:56px 82px 48px 82px;box-sizing:border-box;display:flex;flex-direction:column;justify-content:space-between;background:#ffffff;color:#111827;font-family:'Times New Roman',Georgia,serif;">
       <div>
         <div style="display:flex;flex-direction:column;align-items:flex-end;margin-bottom:26px;">
-          ${logoData ? `<img src="${escapeHtml(logoData)}" alt="Awash Bank" style="height:82px;width:auto;object-fit:contain;display:block;" />` : ''}
+          ${logoData ? `<img src="${escapeHtml(logoData)}" alt="Awash Bank" style="height:41px;width:auto;object-fit:contain;display:block;" />` : ''}
           <div style="margin-top:8px;text-align:right;font-size:14px;line-height:1.55;">
             <div><strong>Ref. No.:</strong> <span style="text-decoration:underline;text-underline-offset:3px;">${escapeHtml(params.refNo || '—')}</span></div>
             <div><strong>Date:</strong> <span style="text-decoration:underline;text-underline-offset:3px;">${escapeHtml(params.dateStr || '—')}</span></div>
@@ -673,7 +673,7 @@ export async function exportLetterToWord({
   @page { size: A4; margin: 16mm 22mm 16mm 22mm; }
   body { font-family: "Times New Roman", Georgia, serif; color: #111827; font-size: 11pt; margin: 0; }
   .header-table { width: 100%; border-collapse: collapse; margin-bottom: 16pt; }
-  .logo-img { height: 58pt; width: auto; }
+  .logo-img { height: 29pt; width: auto; }
   .meta { margin-top: 6pt; font-size: 10pt; line-height: 1.45; }
   .recipient { margin-bottom: 12pt; line-height: 1.35; }
   .subject { margin: 0 0 12pt 0; font-weight: 700; }
