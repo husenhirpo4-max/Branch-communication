@@ -145,10 +145,11 @@ export default function App() {
   const [profilePasswordSavedMsg, setProfilePasswordSavedMsg] = useState('');
   const [isUpdatingProfilePassword, setIsUpdatingProfilePassword] = useState(false);
 
-  // Super Admin password reset state
+  // Super Admin password reset & sync notice state
   const [resetTargetUsername, setResetTargetUsername] = useState('');
   const [resetTempPassword, setResetTempPassword] = useState('');
   const [adminPasswordNotice, setAdminPasswordNotice] = useState('');
+  const [adminNoticeTone, setAdminNoticeTone] = useState('success'); // 'success' | 'error'
 
   const [activeTab, setActiveTab] = useState('feed');
   const [postType, setPostType] = useState('Announcements');
@@ -259,9 +260,10 @@ export default function App() {
             if (key === 'hussienh') {
               const existingAdmin = map.get(key);
               map.set(key, {
+                ...existingAdmin,
                 ...ru,
                 username: 'hussienh',
-                password: String(existingAdmin?.password || ru.password || '4105').trim(),
+                password: String(ru.password || existingAdmin?.password || '4105').trim(),
                 role: 'super_admin',
                 mustChangePassword: false,
               });
@@ -428,6 +430,14 @@ export default function App() {
         password: trimmed,
         mustChangePassword: false,
       };
+      const syncResult = await upsertUserToSupabase(updatedUser);
+      if (syncResult?.synced === false) {
+        setPasswordError(
+          `Could not sync password to server: ${syncResult?.error?.message || 'try again'}`
+        );
+        return;
+      }
+
       setCurrentUser(updatedUser);
       setUsers((prev) =>
         prev.map((u) =>
@@ -436,7 +446,6 @@ export default function App() {
             : u
         )
       );
-      await upsertUserToSupabase(updatedUser);
       addLog('CHANGE_PASSWORD', `Completed required password change for @${updatedUser.username}`);
       setNewPassword('');
       setConfirmPassword('');
@@ -481,6 +490,14 @@ export default function App() {
         password: next,
         mustChangePassword: false,
       };
+      const syncResult = await upsertUserToSupabase(updatedUser);
+      if (syncResult?.synced === false) {
+        setProfilePasswordError(
+          `Saved locally, but Supabase sync failed: ${syncResult?.error?.message || 'check connection'}`
+        );
+        return;
+      }
+
       setCurrentUser(updatedUser);
       setUsers((prev) =>
         prev.map((u) =>
@@ -489,18 +506,17 @@ export default function App() {
             : u
         )
       );
-      await upsertUserToSupabase(updatedUser);
       addLog('CHANGE_PASSWORD', `Changed password for @${updatedUser.username}`);
       setCurrentPasswordInput('');
       setProfileNewPassword('');
       setProfileConfirmPassword('');
-      setProfilePasswordSavedMsg('Password updated. Use it on your next sign-in.');
+      setProfilePasswordSavedMsg('Password updated and synced. Use it on your next sign-in.');
     } finally {
       setIsUpdatingProfilePassword(false);
     }
   };
 
-  const handleSaveProfile = (e) => {
+  const handleSaveProfile = async (e) => {
     e.preventDefault();
     if (!currentUser) return;
     const updatedUser = {
@@ -517,9 +533,13 @@ export default function App() {
           : u
       )
     );
-    upsertUserToSupabase(updatedUser);
+    const syncResult = await upsertUserToSupabase(updatedUser);
     addLog('UPDATE_PROFILE', `Updated profile for @${updatedUser.username}`);
-    setProfileSavedMsg('Profile updated.');
+    setProfileSavedMsg(
+      syncResult?.synced === false
+        ? `Profile saved locally, but Supabase sync failed: ${syncResult?.error?.message || 'retry'}`
+        : 'Profile updated and synced.'
+    );
   };
 
   const handleGenerateAnnouncement = async () => {
@@ -784,7 +804,7 @@ export default function App() {
     });
   };
 
-  const handleCreateUser = (userObj) => {
+  const handleCreateUser = async (userObj) => {
     if (!isSuperAdmin) return;
     const cleanUsername = String(userObj.username || '').trim().toLowerCase();
     const effectiveRole =
@@ -809,12 +829,30 @@ export default function App() {
               ? Boolean(existing.mustChangePassword)
               : true,
     };
+
     setUsers((prev) => [
       ...prev.filter((u) => u.username.toLowerCase() !== cleanUser.username),
       cleanUser,
     ]);
+
+    const result = await upsertUserToSupabase(cleanUser);
+    if (result?.synced === false) {
+      setAdminNoticeTone('error');
+      setAdminPasswordNotice(
+        `Saved locally, but Supabase sync failed for @${cleanUser.username}: ${
+          result?.error?.message || 'check bf_users columns/RLS'
+        }`
+      );
+      addLog(
+        'CREATE_USER_SYNC_ERR',
+        `@${cleanUser.username}: ${result?.error?.message || 'failed'}`
+      );
+      return;
+    }
+
+    setAdminNoticeTone('success');
+    setAdminPasswordNotice(`Synced @${cleanUser.username} to Supabase.`);
     addLog('CREATE_USER', `Saved @${cleanUser.username} (${effectiveRole})`);
-    upsertUserToSupabase(cleanUser);
   };
 
   const handleResetUserPassword = async (username, tempPassword) => {
@@ -823,6 +861,7 @@ export default function App() {
     const nextPass = String(tempPassword || '').trim();
     if (!clean || clean === 'hussienh') return;
     if (nextPass.length !== PASSWORD_LENGTH) {
+      setAdminNoticeTone('error');
       setAdminPasswordNotice('Temporary password must be exactly 4 characters.');
       return;
     }
@@ -839,10 +878,23 @@ export default function App() {
     setUsers((prev) =>
       prev.map((u) => (String(u.username).toLowerCase() === clean ? updated : u))
     );
-    await upsertUserToSupabase(updated);
+
+    const result = await upsertUserToSupabase(updated);
+    if (result?.synced === false) {
+      setAdminNoticeTone('error');
+      setAdminPasswordNotice(
+        `Reset saved locally for @${clean}, but Supabase sync failed: ${
+          result?.error?.message || 'unknown error'
+        }`
+      );
+      addLog('RESET_PASSWORD_SYNC_ERR', `@${clean}: ${result?.error?.message || 'failed'}`);
+      return;
+    }
+
     addLog('RESET_PASSWORD', `Reset password for @${clean} (must change on next login)`);
     setResetTargetUsername('');
     setResetTempPassword('');
+    setAdminNoticeTone('success');
     setAdminPasswordNotice(`Password reset for @${clean}. User must change it on next login.`);
   };
 
@@ -851,7 +903,7 @@ export default function App() {
     const clean = String(username || '').trim().toLowerCase();
     if (!clean || clean === 'hussienh') return;
     setUsers((prev) => prev.filter((u) => String(u.username).toLowerCase() !== clean));
-    addLog('DELETE_USER', `Deleted user @${clean}`);
+    addLog('DELETE_USER', `Deleted user @${clean} (local only)`);
   };
 
   const startDashEdit = (post) => {
@@ -1113,7 +1165,10 @@ export default function App() {
       <AwashHeader
         currentUser={currentUser}
         onLogout={() => setCurrentUser(null)}
-        onOpenUsers={() => setActiveTab('admin')}
+        onOpenUsers={() => {
+          setAdminPasswordNotice('');
+          setActiveTab('admin');
+        }}
       />
 
       <main className="mx-auto max-w-2xl px-4 py-4 space-y-4">
@@ -1400,7 +1455,13 @@ export default function App() {
             <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-2">
               <div className="text-xs font-bold text-[#26399A]">User Accounts</div>
               {adminPasswordNotice && (
-                <div className="rounded-xl bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-700">
+                <div
+                  className={`rounded-xl px-3 py-2 text-xs font-medium ${
+                    adminNoticeTone === 'error'
+                      ? 'bg-red-50 text-red-700'
+                      : 'bg-emerald-50 text-emerald-700'
+                  }`}
+                >
                   {adminPasswordNotice}
                 </div>
               )}
@@ -1644,7 +1705,10 @@ export default function App() {
 
       <BottomNav
         activeTab={activeTab}
-        onSelect={setActiveTab}
+        onSelect={(tab) => {
+          if (tab === 'admin') setAdminPasswordNotice('');
+          setActiveTab(tab);
+        }}
         isSuperAdmin={isSuperAdmin}
       />
     </div>
