@@ -1,41 +1,79 @@
 const LOGO_PATH = '/banks/awash-bank.png';
+const STAMP_PATH = '/banks/stamp.PNG';
 
-async function waitForImages(container) {
-  if (!container) return;
+async function fetchAsDataUrl(path) {
+  try {
+    const res = await fetch(path, { cache: 'no-store' });
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    return await new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(blob);
+    });
+  } catch {
+    return null;
+  }
+}
+
+async function prepareImagesForExport(container) {
+  if (!container) return [];
   const imgs = Array.from(container.querySelectorAll('img'));
+  const restores = [];
+
   await Promise.all(
-    imgs.map((img) => {
-      if (img.complete && img.naturalWidth > 0) return Promise.resolve();
-      return new Promise((resolve) => {
-        const done = () => resolve();
-        img.addEventListener('load', done, { once: true });
-        img.addEventListener('error', done, { once: true });
-      });
+    imgs.map(async (img) => {
+      const src = img.getAttribute('src') || '';
+      if (src.startsWith('data:')) {
+        if (img.decode) await img.decode().catch(() => {});
+        return;
+      }
+      const dataUrl = await fetchAsDataUrl(src);
+      if (dataUrl) {
+        restores.push([img, src]);
+        img.setAttribute('src', dataUrl);
+      }
+      if (!img.complete) {
+        await new Promise((resolve) => {
+          img.addEventListener('load', resolve, { once: true });
+          img.addEventListener('error', resolve, { once: true });
+        });
+      }
+      if (img.decode) await img.decode().catch(() => {});
     })
   );
+
+  return restores;
 }
 
 export async function exportElementToPng(element, filename = 'awash-bank-letter.png') {
   if (!element) throw new Error('Preview element not found.');
-  await waitForImages(element);
   const { toPng } = await import('html-to-image');
 
-  const dataUrl = await toPng(element, {
-    cacheBust: true,
-    pixelRatio: 3,
-    backgroundColor: '#ffffff',
-    width: element.scrollWidth,
-    height: element.scrollHeight,
-    style: {
-      transform: 'none',
-      margin: '0',
-    },
-  });
+  const restores = await prepareImagesForExport(element);
+  try {
+    const dataUrl = await toPng(element, {
+      cacheBust: true,
+      pixelRatio: 3,
+      backgroundColor: '#ffffff',
+      width: element.scrollWidth,
+      height: element.scrollHeight,
+      style: {
+        transform: 'none',
+        margin: '0',
+      },
+    });
 
-  const link = document.createElement('a');
-  link.download = filename;
-  link.href = dataUrl;
-  link.click();
+    const link = document.createElement('a');
+    link.download = filename;
+    link.href = dataUrl;
+    link.click();
+  } finally {
+    for (const [img, originalSrc] of restores) {
+      img.setAttribute('src', originalSrc);
+    }
+  }
 }
 
 function escapeHtml(value = '') {
@@ -46,7 +84,7 @@ function escapeHtml(value = '') {
     .replace(/"/g, '&quot;');
 }
 
-export function exportLetterToWord({
+export async function exportLetterToWord({
   title = 'Awash Bank Letter',
   refNo = '',
   dateStr = '',
@@ -62,17 +100,23 @@ export function exportLetterToWord({
   filename = 'awash-bank-letter.doc',
 }) {
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
-  const logoUrl = `${origin}${LOGO_PATH}`;
+  const logoData = (await fetchAsDataUrl(LOGO_PATH)) || `${origin}${LOGO_PATH}`;
+  const stampData = (await fetchAsDataUrl(STAMP_PATH)) || `${origin}${STAMP_PATH}`;
 
   const paragraphs = String(bodyText || '')
     .split(/\n{2,}/)
-    .map((block) => block.trim())
+    .map((p) => p.trim())
     .filter(Boolean)
     .map(
-      (block) =>
-        `<p style="margin:0 0 11pt 0;line-height:1.55;text-align:justify;">${escapeHtml(block).replace(/\n/g, '<br/>')}</p>`
+      (p) =>
+        `<p style="margin:0 0 10.5pt 0;line-height:1.55;text-align:justify;">${escapeHtml(p).replace(/\n/g, '<br/>')}</p>`
     )
     .join('');
+
+  const recipientBlock =
+    docType === 'Inter Office Memo'
+      ? `<div class="recipient"><div><strong>TO:</strong> ${escapeHtml(recipientName || 'Concerned Staff')}</div><div><strong>FROM:</strong> ${escapeHtml(senderName)} (${escapeHtml(senderTitle)})</div></div>`
+      : `<div class="recipient"><div style="font-weight:700;">${escapeHtml(recipientName || 'Concerned Official')}</div>${recipientAddress ? `<div>${escapeHtml(recipientAddress)}</div>` : ''}</div>`;
 
   const html = `<!DOCTYPE html>
 <html>
@@ -80,63 +124,23 @@ export function exportLetterToWord({
 <meta charset="utf-8" />
 <title>${escapeHtml(title)}</title>
 <style>
-  @page { size: A4; margin: 18mm 22mm 20mm 22mm; }
-  body {
-    font-family: "Times New Roman", Georgia, serif;
-    color: #111827;
-    font-size: 11.5pt;
-    margin: 0;
-  }
-  .header-table {
-    width: 100%;
-    border-collapse: collapse;
-    margin-bottom: 18pt;
-  }
-  .logo-img {
-    height: 62pt;
-    width: auto;
-  }
-  .meta {
-    margin-top: 6pt;
-    font-size: 10.5pt;
-    line-height: 1.5;
-    color: #111827;
-  }
-  .meta u {
-    text-underline-offset: 2px;
-  }
-  .recipient {
-    margin-bottom: 14pt;
-    font-size: 11.5pt;
-    line-height: 1.35;
-  }
-  .subject {
-    margin: 0 0 14pt 0;
-    font-size: 11.5pt;
-    font-weight: 700;
-    text-decoration: underline;
-    text-underline-offset: 3px;
-  }
-  .signoff {
-    margin-top: 22pt;
-    font-size: 11.5pt;
-    line-height: 1.45;
-  }
-  .footer {
-    margin-top: 36pt;
-    padding-top: 6pt;
-    border-top: 0.75pt solid #6b7280;
-    text-align: center;
-    font-size: 8.5pt;
-    color: #374151;
-  }
+  @page { size: A4; margin: 16mm 22mm 16mm 22mm; }
+  body { font-family: "Times New Roman", Georgia, serif; color: #111827; font-size: 11pt; margin: 0; }
+  .header-table { width: 100%; border-collapse: collapse; margin-bottom: 16pt; }
+  .logo-img { height: 58pt; width: auto; }
+  .meta { margin-top: 6pt; font-size: 10pt; line-height: 1.45; }
+  .recipient { margin-bottom: 12pt; line-height: 1.35; }
+  .subject { margin: 0 0 12pt 0; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+  .signoff { margin-top: 18pt; line-height: 1.35; }
+  .stamp-img { height: 54pt; width: auto; margin: 4pt 0; }
+  .footer { margin-top: 28pt; padding-top: 6pt; border-top: 0.75pt solid #6b7280; text-align: center; font-size: 8.5pt; color: #374151; }
 </style>
 </head>
 <body>
   <table class="header-table">
     <tr>
       <td align="right" valign="top">
-        <img src="${escapeHtml(logoUrl)}" alt="Awash Bank" class="logo-img" />
+        <img src="${escapeHtml(logoData)}" alt="Awash Bank" class="logo-img" />
         <div class="meta">
           <div><strong>Ref. No.:</strong> <u>${escapeHtml(refNo)}</u></div>
           <div><strong>Date:</strong> <u>${escapeHtml(dateStr)}</u></div>
@@ -144,25 +148,16 @@ export function exportLetterToWord({
       </td>
     </tr>
   </table>
-
-  ${
-    docType === 'Inter Office Memo'
-      ? `<div class="recipient"><strong>TO:</strong> ${escapeHtml(recipientName || 'Concerned Staff')}<br/><strong>FROM:</strong> ${escapeHtml(senderName)} (${escapeHtml(senderTitle)})</div>`
-      : `<div class="recipient"><strong>${escapeHtml(recipientName || 'Concerned Official')}</strong>${recipientAddress ? `<br/>${escapeHtml(recipientAddress)}` : ''}</div>`
-  }
-
+  ${recipientBlock}
   ${subject ? `<div class="subject">Subject: ${escapeHtml(subject)}</div>` : ''}
-
   ${paragraphs}
-
   <div class="signoff">
     <div>Sincerely,</div>
-    <div style="height:36pt;"></div>
-    <div><strong>${escapeHtml(senderName)}</strong></div>
+    <img src="${escapeHtml(stampData)}" alt="Stamp and Signature" class="stamp-img" />
+    <div style="font-weight:700;">${escapeHtml(senderName)}</div>
     <div>${escapeHtml(senderTitle)}</div>
     <div>${escapeHtml(senderBranch)}</div>
   </div>
-
   <div class="footer">${escapeHtml(footerText)}</div>
 </body>
 </html>`;
