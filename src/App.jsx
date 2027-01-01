@@ -43,6 +43,7 @@ const DEFAULT_USERS = [
     branch: 'Arsi Negele',
     contact: '0911223344',
     role: 'super_admin',
+    mustChangePassword: false,
   },
   {
     username: 'staff.user',
@@ -51,6 +52,7 @@ const DEFAULT_USERS = [
     branch: 'Arsi Negele',
     contact: '0911000000',
     role: 'user',
+    mustChangePassword: true,
   },
 ];
 
@@ -97,9 +99,18 @@ export default function App() {
     for (const u of Array.isArray(saved) ? saved : []) {
       const key = String(u.username || '').toLowerCase();
       if (key === 'hussienh') {
-        map.set(key, { ...u, username: 'hussienh', password: '4105', role: 'super_admin' });
+        map.set(key, {
+          ...u,
+          username: 'hussienh',
+          password: '4105',
+          role: 'super_admin',
+          mustChangePassword: false,
+        });
       } else if (key) {
-        map.set(key, u);
+        map.set(key, {
+          ...u,
+          mustChangePassword: Boolean(u.mustChangePassword),
+        });
       }
     }
     return Array.from(map.values());
@@ -118,6 +129,17 @@ export default function App() {
   const [loginUsername, setLoginUsername] = useState('hussienh');
   const [loginPassword, setLoginPassword] = useState('');
   const [loginError, setLoginError] = useState('');
+
+  // Forced first-login / post-reset password change state
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [passwordError, setPasswordError] = useState('');
+  const [isSavingPassword, setIsSavingPassword] = useState(false);
+
+  // Super Admin password reset state
+  const [resetTargetUsername, setResetTargetUsername] = useState('');
+  const [resetTempPassword, setResetTempPassword] = useState('');
+  const [adminPasswordNotice, setAdminPasswordNotice] = useState('');
 
   const [activeTab, setActiveTab] = useState('feed');
   const [postType, setPostType] = useState('Announcements');
@@ -221,9 +243,23 @@ export default function App() {
           for (const ru of remoteUsers) {
             const key = String(ru.username || '').toLowerCase();
             if (key === 'hussienh') {
-              map.set(key, { ...ru, username: 'hussienh', password: '4105', role: 'super_admin' });
+              map.set(key, {
+                ...ru,
+                username: 'hussienh',
+                password: '4105',
+                role: 'super_admin',
+                mustChangePassword: false,
+              });
             } else if (key) {
-              map.set(key, ru);
+              const existing = map.get(key);
+              map.set(key, {
+                ...existing,
+                ...ru,
+                mustChangePassword:
+                  typeof ru.mustChangePassword === 'boolean'
+                    ? ru.mustChangePassword
+                    : Boolean(existing?.mustChangePassword),
+              });
             }
           }
           return Array.from(map.values());
@@ -322,7 +358,13 @@ export default function App() {
       const adminUser =
         users.find((u) => u.username.toLowerCase() === 'hussienh') || DEFAULT_USERS[0];
       setLoginError('');
-      setCurrentUser({ ...adminUser, username: 'hussienh', role: 'super_admin' });
+      setCurrentUser({
+        ...adminUser,
+        username: 'hussienh',
+        password: '4105',
+        role: 'super_admin',
+        mustChangePassword: false,
+      });
       setPostType('Announcements');
       setActiveTab('dash');
       return;
@@ -330,16 +372,69 @@ export default function App() {
     const found = users.find(
       (u) =>
         u.username.toLowerCase() === normUser &&
-        String(u.password).trim() === normPass
+        String(u.password ?? '').trim() === normPass
     );
     if (!found) {
       setLoginError('Invalid username or password.');
       return;
     }
     setLoginError('');
+    setNewPassword('');
+    setConfirmPassword('');
+    setPasswordError('');
     setCurrentUser(found);
+    if (found.mustChangePassword) {
+      return;
+    }
     setPostType('Rtgs');
     setActiveTab('feed');
+  };
+
+  const handleCompleteForcedPasswordChange = async (e) => {
+    e.preventDefault();
+    if (!currentUser || isSavingPassword) return;
+
+    const trimmed = newPassword.trim();
+    const confirm = confirmPassword.trim();
+
+    if (trimmed.length < 6) {
+      setPasswordError('New password must be at least 6 characters.');
+      return;
+    }
+    if (trimmed !== confirm) {
+      setPasswordError('Passwords do not match.');
+      return;
+    }
+    if (trimmed === String(currentUser.password ?? '').trim()) {
+      setPasswordError('Choose a new password different from your current one.');
+      return;
+    }
+
+    setIsSavingPassword(true);
+    setPasswordError('');
+    try {
+      const updatedUser = {
+        ...currentUser,
+        password: trimmed,
+        mustChangePassword: false,
+      };
+      setCurrentUser(updatedUser);
+      setUsers((prev) =>
+        prev.map((u) =>
+          u.username.toLowerCase() === updatedUser.username.toLowerCase()
+            ? { ...u, password: trimmed, mustChangePassword: false }
+            : u
+        )
+      );
+      await upsertUserToSupabase(updatedUser);
+      addLog('CHANGE_PASSWORD', `Completed required password change for @${updatedUser.username}`);
+      setNewPassword('');
+      setConfirmPassword('');
+      setPostType(updatedUser.role === 'super_admin' ? 'Announcements' : 'Rtgs');
+      setActiveTab(updatedUser.role === 'super_admin' ? 'dash' : 'feed');
+    } finally {
+      setIsSavingPassword(false);
+    }
   };
 
   const handleSaveProfile = (e) => {
@@ -636,11 +731,20 @@ export default function App() {
           ? 'super_admin'
           : 'user';
 
+    const existing = users.find((u) => u.username.toLowerCase() === cleanUsername);
     const cleanUser = {
       ...userObj,
       username: cleanUsername,
       password: String(userObj.password || '').trim(),
       role: effectiveRole,
+      mustChangePassword:
+        effectiveRole === 'super_admin'
+          ? false
+          : typeof userObj.mustChangePassword === 'boolean'
+            ? userObj.mustChangePassword
+            : existing
+              ? Boolean(existing.mustChangePassword)
+              : true,
     };
     setUsers((prev) => [
       ...prev.filter((u) => u.username.toLowerCase() !== cleanUser.username),
@@ -648,6 +752,35 @@ export default function App() {
     ]);
     addLog('CREATE_USER', `Saved @${cleanUser.username} (${effectiveRole})`);
     upsertUserToSupabase(cleanUser);
+  };
+
+  const handleResetUserPassword = async (username, tempPassword) => {
+    if (!isSuperAdmin) return;
+    const clean = String(username || '').trim().toLowerCase();
+    const nextPass = String(tempPassword || '').trim();
+    if (!clean || clean === 'hussienh') return;
+    if (nextPass.length < 6) {
+      setAdminPasswordNotice('Temporary password must be at least 6 characters.');
+      return;
+    }
+
+    const target = users.find((u) => String(u.username).toLowerCase() === clean);
+    if (!target || target.role === 'super_admin') return;
+
+    const updated = {
+      ...target,
+      password: nextPass,
+      mustChangePassword: true,
+    };
+
+    setUsers((prev) =>
+      prev.map((u) => (String(u.username).toLowerCase() === clean ? updated : u))
+    );
+    await upsertUserToSupabase(updated);
+    addLog('RESET_PASSWORD', `Reset password for @${clean} (must change on next login)`);
+    setResetTargetUsername('');
+    setResetTempPassword('');
+    setAdminPasswordNotice(`Password reset for @${clean}. User must change it on next login.`);
   };
 
   const handleDeleteUser = (username) => {
@@ -786,6 +919,84 @@ export default function App() {
             className="w-full rounded-xl bg-[#26399A] py-3 text-sm font-semibold text-white active:scale-[0.99]"
           >
             Sign In
+          </button>
+        </form>
+      </div>
+    );
+  }
+
+  if (currentUser?.mustChangePassword && !isSuperAdmin) {
+    return (
+      <div
+        className="min-h-dvh w-full overflow-x-hidden flex flex-col items-center justify-center bg-[#F5F7FB] px-4 select-none"
+        style={{
+          paddingTop: 'max(16px, env(safe-area-inset-top, 0px))',
+          paddingBottom: 'max(16px, env(safe-area-inset-bottom, 0px))',
+          touchAction: 'manipulation',
+        }}
+      >
+        <form
+          onSubmit={handleCompleteForcedPasswordChange}
+          className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 space-y-3.5 shadow-sm"
+        >
+          <div className="space-y-1">
+            <h1 className="text-base font-extrabold text-[#26399A]">Change Password Required</h1>
+            <p className="text-xs text-slate-600">
+              Set a new password for <span className="font-semibold">@{currentUser.username}</span>{' '}
+              before continuing. You must use this password on your next sign-in.
+            </p>
+          </div>
+
+          {passwordError && (
+            <div className="rounded-xl bg-red-50 px-3 py-2 text-xs text-red-700">{passwordError}</div>
+          )}
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              New Password
+            </label>
+            <input
+              type="password"
+              value={newPassword}
+              onChange={(e) => {
+                setNewPassword(e.target.value);
+                setPasswordError('');
+              }}
+              placeholder="At least 6 characters"
+              className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-base text-slate-900 select-text"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Confirm New Password
+            </label>
+            <input
+              type="password"
+              value={confirmPassword}
+              onChange={(e) => {
+                setConfirmPassword(e.target.value);
+                setPasswordError('');
+              }}
+              placeholder="Re-enter new password"
+              className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-base text-slate-900 select-text"
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={isSavingPassword}
+            className="w-full rounded-xl bg-[#26399A] py-3 text-sm font-semibold text-white hover:bg-[#1f2f80] disabled:opacity-60"
+          >
+            {isSavingPassword ? 'Saving...' : 'Save New Password'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setCurrentUser(null)}
+            className="w-full rounded-xl border border-slate-200 py-2 text-xs font-semibold text-slate-600"
+          >
+            Sign Out
           </button>
         </form>
       </div>
@@ -1121,31 +1332,76 @@ export default function App() {
 
             <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-2">
               <div className="text-xs font-bold text-[#26399A]">User Accounts</div>
+              {adminPasswordNotice && (
+                <div className="rounded-xl bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-700">
+                  {adminPasswordNotice}
+                </div>
+              )}
               {users.map((u) => {
                 const isProtected =
                   String(u.username).toLowerCase() === 'hussienh' || u.role === 'super_admin';
+                const isResetting = resetTargetUsername === u.username;
                 return (
                   <div
                     key={u.username}
-                    className="flex items-center justify-between gap-2 border-b border-slate-100 py-2 text-xs"
+                    className="border-b border-slate-100 py-2.5 text-xs space-y-2"
                   >
-                    <div>
-                      <div className="font-semibold text-slate-900">
-                        {u.fullName || u.username}{' '}
-                        <span className="text-slate-400">@{u.username}</span>
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <div className="font-semibold text-slate-900">
+                          {u.fullName || u.username}{' '}
+                          <span className="text-slate-400">@{u.username}</span>
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          {u.branch || 'Arsi Negele'} · {u.role}
+                          {!isProtected && u.mustChangePassword && (
+                            <span className="ml-1.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900">
+                              Must change password
+                            </span>
+                          )}
+                        </div>
                       </div>
-                      <div className="text-[11px] text-slate-500">
-                        {u.branch || 'Arsi Negele'} · {u.role}
-                      </div>
+                      {!isProtected && (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setResetTargetUsername(isResetting ? '' : u.username);
+                              setResetTempPassword('');
+                              setAdminPasswordNotice('');
+                            }}
+                            className="rounded-lg bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-[#26399A] hover:bg-indigo-100"
+                          >
+                            Reset Password
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteUser(u.username)}
+                            className="rounded-lg bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      )}
                     </div>
-                    {!isProtected && (
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteUser(u.username)}
-                        className="rounded-lg bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
-                      >
-                        Delete
-                      </button>
+
+                    {!isProtected && isResetting && (
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="password"
+                          value={resetTempPassword}
+                          onChange={(e) => setResetTempPassword(e.target.value)}
+                          placeholder="New temporary password (min 6 chars)"
+                          className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs text-slate-900 select-text"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleResetUserPassword(u.username, resetTempPassword)}
+                          className="rounded-lg bg-[#E65100] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#cc4700]"
+                        >
+                          Confirm Reset
+                        </button>
+                      </div>
                     )}
                   </div>
                 );
