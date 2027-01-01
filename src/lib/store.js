@@ -51,13 +51,13 @@ export async function loadUsersFromSupabase() {
 
     if (error || !Array.isArray(data) || data.length === 0) return null;
     return data.map((row) => {
+      const username = String(row.username || '').trim().toLowerCase();
       const role = row.role || 'user';
-      const isAdmin =
-        role === 'super_admin' || String(row.username || '').toLowerCase() === 'hussienh';
+      const isAdmin = role === 'super_admin' || username === 'hussienh';
       return {
-        username: row.username,
-        password: row.password,
-        fullName: row.full_name || row.username,
+        username,
+        password: String(row.password ?? '').trim(),
+        fullName: row.full_name || username,
         branch: row.branch_name || 'Arsi Negele',
         contact: row.contact || '',
         position: row.position || 'Branch Staff',
@@ -72,37 +72,59 @@ export async function loadUsersFromSupabase() {
 }
 
 export async function upsertUserToSupabase(user) {
-  if (!supabase) return { synced: false };
-  const isAdmin =
-    user.role === 'super_admin' || String(user.username || '').toLowerCase() === 'hussienh';
-  const mustChangePassword = isAdmin ? false : Boolean(user.mustChangePassword);
+  if (!supabase) {
+    return { synced: false, data: null, error: new Error('Supabase client not initialized') };
+  }
+
+  const username = String(user?.username || '').trim().toLowerCase();
+  if (!username) {
+    return { synced: false, data: null, error: new Error('Username is required') };
+  }
+
+  const role = user.role === 'super_admin' ? 'super_admin' : 'user';
+  const isAdmin = role === 'super_admin' || username === 'hussienh';
+  const rawMustChange = user.mustChangePassword ?? user.must_change_password;
+  const mustChangePassword = isAdmin ? false : Boolean(rawMustChange);
+  const active = user.active !== false;
 
   const baseRow = {
-    username: user.username,
-    password: user.password,
-    full_name: user.fullName || user.username,
-    branch_name: user.branch || 'Arsi Negele',
-    contact: user.contact || '',
-    position: user.position || 'Branch Staff',
-    role: user.role || 'user',
-    active: true,
+    username,
+    password: String(user.password ?? '').trim(),
+    full_name: (user.fullName ?? user.full_name ?? username).trim() || username,
+    branch_name: (user.branch ?? user.branch_name ?? 'Arsi Negele').trim() || 'Arsi Negele',
+    contact: String(user.contact ?? '').trim(),
+    position: (user.position ?? 'Branch Staff').trim() || 'Branch Staff',
+    role,
+    active,
   };
 
   try {
-    const { error } = await supabase
+    const primary = await supabase
       .from('bf_users')
-      .upsert({ ...baseRow, must_change_password: mustChangePassword }, { onConflict: 'username' });
+      .upsert(
+        { ...baseRow, must_change_password: mustChangePassword },
+        { onConflict: 'username' }
+      )
+      .select();
 
-    if (error) {
-      // Fallback if the `must_change_password` column has not been added to `bf_users` yet
-      const retry = await supabase
-        .from('bf_users')
-        .upsert(baseRow, { onConflict: 'username' });
-      return { synced: !retry.error, error: retry.error };
+    if (!primary.error) {
+      return { synced: true, data: primary.data, error: null };
     }
-    return { synced: true, error: null };
+
+    // Fallback if the `must_change_password` column has not been added to `bf_users` yet
+    const retry = await supabase
+      .from('bf_users')
+      .upsert(baseRow, { onConflict: 'username' })
+      .select();
+
+    if (retry.error) {
+      console.error('upsertUserToSupabase failed:', retry.error);
+      return { synced: false, data: null, error: retry.error };
+    }
+    return { synced: true, data: retry.data, error: null };
   } catch (error) {
-    return { synced: false, error };
+    console.error('upsertUserToSupabase threw:', error);
+    return { synced: false, data: null, error };
   }
 }
 
