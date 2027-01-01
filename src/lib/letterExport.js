@@ -76,7 +76,9 @@ export function deriveConceptualSubject(rawSubject = '', bodyText = '', language
 
   if (language === 'Afaan Oromo') {
     if (lower.includes('delegate') || lower.includes('bakka bu')) {
-      return delegateName ? `Beeksisa Bakka Bu'ummaa Yeroo (${delegateName})` : `Beeksisa Bakka Bu'ummaa Yeroo`;
+      return delegateName
+        ? `Beeksisa Bakka Bu'ummaa Yeroo (${delegateName})`
+        : `Beeksisa Bakka Bu'ummaa Yeroo`;
     }
     if (lower.includes('loan') || lower.includes('mortgage') || lower.includes('liqii')) {
       return 'Gaaffii fi Hordoffii Liqii';
@@ -134,55 +136,6 @@ export function deriveConceptualSubject(rawSubject = '', bodyText = '', language
     .join(' ');
 }
 
-async function fetchCandidateDataUrl(candidates = []) {
-  for (const path of candidates) {
-    try {
-      const res = await fetch(path, { cache: 'no-store' });
-      if (!res.ok) continue;
-      const blob = await res.blob();
-      if (!blob.type.startsWith('image/') && blob.size < 64) continue;
-      const dataUrl = await new Promise((resolve) => {
-        const reader = new FileReader();
-        reader.onloadend = () =>
-          resolve(typeof reader.result === 'string' ? reader.result : null);
-        reader.onerror = () => resolve(null);
-        reader.readAsDataURL(blob);
-      });
-      if (dataUrl && dataUrl.startsWith('data:image/')) return dataUrl;
-    } catch {
-      // Try next candidate path
-    }
-  }
-  return null;
-}
-
-function captureDomImgAsDataUrl(selectorAltFragment) {
-  if (typeof document === 'undefined') return null;
-  const imgs = Array.from(document.querySelectorAll('img'));
-  const match = imgs.find((img) => {
-    const alt = (img.getAttribute('alt') || '').toLowerCase();
-    const src = (img.getAttribute('src') || '').toLowerCase();
-    return (
-      (alt.includes(selectorAltFragment) || src.includes(selectorAltFragment)) &&
-      img.complete &&
-      img.naturalWidth > 0
-    );
-  });
-  if (!match) return null;
-
-  try {
-    const canvas = document.createElement('canvas');
-    canvas.width = match.naturalWidth;
-    canvas.height = match.naturalHeight;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return null;
-    ctx.drawImage(match, 0, 0);
-    return canvas.toDataURL('image/png');
-  } catch {
-    return null;
-  }
-}
-
 async function loadImageElement(src) {
   if (!src) return null;
   const img = new Image();
@@ -198,6 +151,54 @@ async function loadImageElement(src) {
   } catch {
     return null;
   }
+}
+
+async function loadAssetAsDataUrl(candidates = []) {
+  for (const rawPath of candidates) {
+    const urls = [rawPath];
+    if (typeof window !== 'undefined' && rawPath.startsWith('/')) {
+      urls.push(`${window.location.origin}${rawPath}`);
+    }
+
+    for (const url of urls) {
+      try {
+        const res = await fetch(url, { cache: 'force-cache', credentials: 'same-origin' });
+        if (res.ok) {
+          const blob = await res.blob();
+          if (blob.size > 0) {
+            const dataUrl = await new Promise((resolve) => {
+              const reader = new FileReader();
+              reader.onloadend = () =>
+                resolve(typeof reader.result === 'string' ? reader.result : null);
+              reader.onerror = () => resolve(null);
+              reader.readAsDataURL(blob);
+            });
+            if (dataUrl && dataUrl.startsWith('data:image/')) {
+              const check = await loadImageElement(dataUrl);
+              if (check) return dataUrl;
+            }
+          }
+        }
+      } catch {
+        // Try next candidate
+      }
+
+      const img = await loadImageElement(url);
+      if (img) {
+        try {
+          const c = document.createElement('canvas');
+          c.width = img.naturalWidth;
+          c.height = img.naturalHeight;
+          const ctx = c.getContext('2d');
+          ctx?.drawImage(img, 0, 0);
+          return c.toDataURL('image/png');
+        } catch {
+          return url;
+        }
+      }
+    }
+  }
+  return null;
 }
 
 async function removeWhiteBackgroundToDataUrl(src, threshold = 235) {
@@ -229,14 +230,10 @@ async function removeWhiteBackgroundToDataUrl(src, threshold = 235) {
 }
 
 async function resolveBrandAssets() {
-  const logoFromDom = captureDomImgAsDataUrl('awash');
-  const stampFromDom = captureDomImgAsDataUrl('stamp');
-
-  const logoData = logoFromDom || (await fetchCandidateDataUrl(LOGO_CANDIDATES));
-  const stampRaw = stampFromDom || (await fetchCandidateDataUrl(STAMP_CANDIDATES));
+  const logoData = await loadAssetAsDataUrl(LOGO_CANDIDATES);
+  const stampRaw = await loadAssetAsDataUrl(STAMP_CANDIDATES);
   const stampData = stampRaw ? await removeWhiteBackgroundToDataUrl(stampRaw) : null;
-
-  return { logoData, stampData };
+  return { logoData, stampData: stampData || stampRaw };
 }
 
 function escapeHtml(value = '') {
@@ -265,10 +262,20 @@ function drawFittedImage(ctx, img, x, y, maxW, maxH, alignRight = false) {
   ctx.drawImage(img, drawX, y, w, h);
 }
 
-/**
- * Fallback direct-Canvas A4 PNG renderer so logo & stamp are guaranteed
- * even if html-to-image drops embedded images in a browser/WebView.
- */
+function isCanvasMostlyBlank(ctx, w, h) {
+  try {
+    const sample = ctx.getImageData(0, 0, Math.min(w, 200), Math.min(h, 200)).data;
+    for (let i = 0; i < sample.length; i += 16) {
+      if (sample[i] < 245 || sample[i + 1] < 245 || sample[i + 2] < 245) {
+        return false;
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function renderDirectCanvasFallback(params, logoData, stampData) {
   const scale = 2;
   const canvas = document.createElement('canvas');
@@ -294,12 +301,10 @@ async function renderDirectCanvasFallback(params, logoData, stampData) {
   }
 
   ctx.fillStyle = '#111827';
-  ctx.font = '14px "Times New Roman", Georgia, serif';
   ctx.textAlign = 'right';
 
   const drawRightMeta = (label, value) => {
     const valText = value || '—';
-    const labelW = ctx.measureText(`${label} `).width;
     const valW = ctx.measureText(valText).width;
     const xRight = A4_WIDTH_PX - padX;
     ctx.font = 'bold 14px "Times New Roman", Georgia, serif';
@@ -416,6 +421,68 @@ async function renderDirectCanvasFallback(params, logoData, stampData) {
   return canvas.toDataURL('image/png');
 }
 
+async function stampLogoAndStampOntoPng(pngDataUrl, params, logoData, stampData, stampRect = null) {
+  const [baseImg, logoImg, stampImg] = await Promise.all([
+    loadImageElement(pngDataUrl),
+    loadImageElement(logoData),
+    loadImageElement(stampData),
+  ]);
+
+  if (!baseImg) {
+    return await renderDirectCanvasFallback(params, logoData, stampData);
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = baseImg.naturalWidth;
+  canvas.height = baseImg.naturalHeight;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    return await renderDirectCanvasFallback(params, logoData, stampData);
+  }
+
+  ctx.drawImage(baseImg, 0, 0);
+
+  const scaleX = canvas.width / A4_WIDTH_PX;
+  const scaleY = canvas.height / A4_HEIGHT_PX;
+
+  if (logoImg) {
+    const maxW = 250 * scaleX;
+    const maxH = 82 * scaleY;
+    const ratio = Math.min(maxW / logoImg.naturalWidth, maxH / logoImg.naturalHeight);
+    const drawW = logoImg.naturalWidth * ratio;
+    const drawH = logoImg.naturalHeight * ratio;
+    const drawX = (A4_WIDTH_PX - 82) * scaleX - drawW;
+    const drawY = 54 * scaleY;
+
+    ctx.save();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(drawX - 4, drawY - 4, drawW + 8, drawH + 8);
+    ctx.drawImage(logoImg, drawX, drawY, drawW, drawH);
+    ctx.restore();
+  }
+
+  if (stampImg) {
+    const maxW = (stampRect?.width || 210) * scaleX;
+    const maxH = (stampRect?.height || 76) * scaleY;
+    const ratio = Math.min(maxW / stampImg.naturalWidth, maxH / stampImg.naturalHeight);
+    const drawW = stampImg.naturalWidth * ratio;
+    const drawH = stampImg.naturalHeight * ratio;
+    const drawX = (stampRect?.left ?? 82) * scaleX;
+    const drawY = (stampRect?.top ?? 745) * scaleY;
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.drawImage(stampImg, drawX, drawY, drawW, drawH);
+    ctx.restore();
+  }
+
+  if (isCanvasMostlyBlank(ctx, canvas.width, canvas.height)) {
+    return await renderDirectCanvasFallback(params, logoData, stampData);
+  }
+
+  return canvas.toDataURL('image/png');
+}
+
 async function renderA4PngDataUrl(params) {
   const { logoData, stampData } = await resolveBrandAssets();
   const cleanBody = sanitizeLetterBody(params.bodyText);
@@ -469,7 +536,7 @@ async function renderA4PngDataUrl(params) {
         <div style="font-size:15px;line-height:1.58;">${paragraphs}</div>
         <div style="margin-top:24px;font-size:15px;line-height:1.42;">
           <div>Sincerely,</div>
-          <div style="margin:4px 0;height:78px;display:flex;align-items:center;">
+          <div data-stamp-slot="true" style="margin:4px 0;height:78px;width:210px;display:flex;align-items:center;">
             ${stampData ? `<img src="${escapeHtml(stampData)}" alt="Stamp and Signature" style="height:74px;width:auto;object-fit:contain;display:block;" />` : ''}
           </div>
           <div style="font-weight:700;">${escapeHtml(params.senderName)}</div>
@@ -486,6 +553,19 @@ async function renderA4PngDataUrl(params) {
   document.body.appendChild(host);
 
   try {
+    const pageEl = host.firstElementChild;
+    const pageBox = pageEl.getBoundingClientRect();
+    const slotEl = pageEl.querySelector('[data-stamp-slot="true"]');
+    const slotBox = slotEl?.getBoundingClientRect();
+    const stampRect = slotBox
+      ? {
+          left: slotBox.left - pageBox.left,
+          top: slotBox.top - pageBox.top,
+          width: slotBox.width,
+          height: slotBox.height,
+        }
+      : null;
+
     const imgs = Array.from(host.querySelectorAll('img'));
     await Promise.all(
       imgs.map(async (img) => {
@@ -500,7 +580,7 @@ async function renderA4PngDataUrl(params) {
     );
 
     const { toPng } = await import('html-to-image');
-    const dataUrl = await toPng(host.firstElementChild, {
+    const rawDataUrl = await toPng(pageEl, {
       cacheBust: true,
       pixelRatio: 2,
       backgroundColor: '#ffffff',
@@ -508,11 +588,7 @@ async function renderA4PngDataUrl(params) {
       height: A4_HEIGHT_PX,
     });
 
-    const missingLogo = logoData && dataUrl.length < 15000;
-    if (missingLogo) {
-      return await renderDirectCanvasFallback(params, logoData, stampData);
-    }
-    return dataUrl;
+    return await stampLogoAndStampOntoPng(rawDataUrl, params, logoData, stampData, stampRect);
   } catch {
     return await renderDirectCanvasFallback(params, logoData, stampData);
   } finally {
