@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import AwashHeader from './components/AwashHeader.jsx';
 import BottomNav from './components/BottomNav.jsx';
 import RtgsComposer, { buildRtgsPostText } from './components/RtgsComposer.jsx';
+import LetterComposer from './components/LetterComposer.jsx';
 import PostCardWithEngagement from './components/PostCardWithEngagement.jsx';
 import CommitmentRequestCard from './components/CommitmentRequestCard.jsx';
 import CommitmentsSummaryDashboard from './components/CommitmentsSummaryDashboard.jsx';
@@ -24,6 +25,7 @@ const STORAGE_LOGS = 'bc_v32_logs';
 const STORAGE_SESSION = 'bc_v32_session';
 const STORAGE_COMMITMENTS = 'bc_v32_commitments';
 const PASSWORD_LENGTH = 4;
+const POST_TYPES = ['Announcements', 'Rtgs', 'Commitments', 'Others', 'Letters'];
 
 const EXPIRY_OPTIONS = [
   { label: '1 Hour', ms: 1 * 3600 * 1000 },
@@ -149,7 +151,7 @@ export default function App() {
   const [resetTargetUsername, setResetTargetUsername] = useState('');
   const [resetTempPassword, setResetTempPassword] = useState('');
   const [adminPasswordNotice, setAdminPasswordNotice] = useState('');
-  const [adminNoticeTone, setAdminNoticeTone] = useState('success'); // 'success' | 'error'
+  const [adminNoticeTone, setAdminNoticeTone] = useState('success');
 
   const [activeTab, setActiveTab] = useState('feed');
   const [postType, setPostType] = useState('Announcements');
@@ -177,20 +179,14 @@ export default function App() {
     let lastTouchEnd = 0;
 
     const onTouchStart = (e) => {
-      if (e.touches && e.touches.length > 1) {
-        e.preventDefault();
-      }
+      if (e.touches && e.touches.length > 1) e.preventDefault();
     };
     const onTouchMove = (e) => {
-      if (e.touches && e.touches.length > 1) {
-        e.preventDefault();
-      }
+      if (e.touches && e.touches.length > 1) e.preventDefault();
     };
     const onTouchEnd = (e) => {
       const now = Date.now();
-      if (now - lastTouchEnd <= 300) {
-        e.preventDefault();
-      }
+      if (now - lastTouchEnd <= 300) e.preventDefault();
       lastTouchEnd = now;
     };
     const onGesture = (e) => e.preventDefault();
@@ -297,7 +293,6 @@ export default function App() {
 
   const screenshotGuardEnabled = Boolean(currentUser && !isSuperAdmin);
 
-  // Sync Android FLAG_SECURE with current session (no-op in standard browsers)
   useEffect(() => {
     const shouldProtect = !currentUser || !isSuperAdmin;
     try {
@@ -362,7 +357,7 @@ export default function App() {
 
   const addLog = (action, detail) => {
     setLogs((prev) => [
-      { id: `l-${Date.now()}`, action, detail, actor: currentUser?.username || 'system' },
+      { id: `l-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, action, detail, actor: currentUser?.username || 'system' },
       ...prev,
     ]);
   };
@@ -394,9 +389,7 @@ export default function App() {
     setPasswordError('');
     setCurrentUser(loggedInUser);
 
-    if (loggedInUser.mustChangePassword && !isAdmin) {
-      return;
-    }
+    if (loggedInUser.mustChangePassword && !isAdmin) return;
 
     setPostType(isAdmin ? 'Announcements' : 'Rtgs');
     setActiveTab(isAdmin ? 'dash' : 'feed');
@@ -425,11 +418,7 @@ export default function App() {
     setIsSavingPassword(true);
     setPasswordError('');
     try {
-      const updatedUser = {
-        ...currentUser,
-        password: trimmed,
-        mustChangePassword: false,
-      };
+      const updatedUser = { ...currentUser, password: trimmed, mustChangePassword: false };
       const syncResult = await upsertUserToSupabase(updatedUser);
       if (syncResult?.synced === false) {
         setPasswordError(
@@ -485,11 +474,7 @@ export default function App() {
     setProfilePasswordError('');
     setProfilePasswordSavedMsg('');
     try {
-      const updatedUser = {
-        ...currentUser,
-        password: next,
-        mustChangePassword: false,
-      };
+      const updatedUser = { ...currentUser, password: next, mustChangePassword: false };
       const syncResult = await upsertUserToSupabase(updatedUser);
       if (syncResult?.synced === false) {
         setProfilePasswordError(
@@ -559,9 +544,7 @@ export default function App() {
         branchName: currentUser?.branch || 'Arsi Negele',
         managerName: currentUser?.fullName || currentUser?.username || '',
       });
-      if (generated) {
-        setPostBody(generated);
-      }
+      if (generated) setPostBody(generated);
     } catch {
       setGenerateError('Could not generate message. Please try again.');
     } finally {
@@ -569,10 +552,20 @@ export default function App() {
     }
   };
 
+  const handleGenerateLetterAi = async ({ prompt, subject, language, docType }) => {
+    const formatted = await formatAnnouncementMessage(prompt || subject, {
+      subject: `${docType} (${language}): ${subject}`,
+      branchName: currentUser?.branch || 'Arsi Negele',
+      managerName: currentUser?.fullName || currentUser?.username || '',
+    });
+    return formatted || '';
+  };
+
   const handlePublish = async (e) => {
     e.preventDefault();
     if (!currentUser || isPublishing || isGenerating) return;
     const effectiveType = isSuperAdmin ? postType : 'Rtgs';
+    if (effectiveType === 'Letters') return;
 
     let finalBody = postBody.trim();
     let rtgsDirection = null;
@@ -646,7 +639,6 @@ export default function App() {
     }
   };
 
-  // Enforce one-time submission per user per commitment request
   const handleSubmitCommitment = (postId, { ifbAmount, conventionalAmount, totalAmount }) => {
     if (!currentUser || isSuperAdmin) return;
     const alreadyExists = commitmentSubmissions.some(
@@ -730,7 +722,6 @@ export default function App() {
     if (!currentUser) return;
     const target = posts.find((p) => p.id === postId);
     if (!target) return;
-    // Commitments posts never accept replies from normal users
     if (target.type === 'Commitments' && !isSuperAdmin) return;
 
     setPosts((prev) => {
@@ -869,11 +860,7 @@ export default function App() {
     const target = users.find((u) => String(u.username).toLowerCase() === clean);
     if (!target || target.role === 'super_admin') return;
 
-    const updated = {
-      ...target,
-      password: nextPass,
-      mustChangePassword: true,
-    };
+    const updated = { ...target, password: nextPass, mustChangePassword: true };
 
     setUsers((prev) =>
       prev.map((u) => (String(u.username).toLowerCase() === clean ? updated : u))
@@ -913,9 +900,7 @@ export default function App() {
 
   const saveDashEdit = (postId) => {
     const trimmed = dashEditBody.trim();
-    if (trimmed) {
-      handleEditPost(postId, trimmed);
-    }
+    if (trimmed) handleEditPost(postId, trimmed);
     setDashEditingPostId(null);
     setDashEditBody('');
   };
@@ -1059,8 +1044,7 @@ export default function App() {
             <h1 className="text-base font-extrabold text-[#26399A]">Change Password Required</h1>
             <p className="text-xs text-slate-600">
               Set a 4-character password for{' '}
-              <span className="font-semibold">@{currentUser.username}</span> before continuing. You
-              must use this password on your next sign-in.
+              <span className="font-semibold">@{currentUser.username}</span> before continuing.
             </p>
           </div>
 
@@ -1069,9 +1053,7 @@ export default function App() {
           )}
 
           <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              New Password
-            </label>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">New Password</label>
             <input
               type="password"
               maxLength={PASSWORD_LENGTH}
@@ -1136,6 +1118,7 @@ export default function App() {
 
   const effectivePostType = isSuperAdmin ? postType : 'Rtgs';
   const isAnnouncementComposer = isSuperAdmin && effectivePostType === 'Announcements';
+  const isLettersComposer = isSuperAdmin && effectivePostType === 'Letters';
 
   return (
     <div
@@ -1310,142 +1293,149 @@ export default function App() {
         )}
 
         {activeTab === 'post' && (
-          <form onSubmit={handlePublish} className="space-y-3">
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  What?
-                </label>
-                <select
-                  value={effectivePostType}
-                  onChange={(e) => {
-                    if (!isSuperAdmin) return;
-                    setPostType(e.target.value);
-                    setGenerateError('');
-                  }}
-                  disabled={!isSuperAdmin}
-                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm disabled:bg-slate-50 disabled:text-slate-700"
-                >
-                  {isSuperAdmin ? (
-                    <>
-                      <option value="Announcements">Announcements</option>
-                      <option value="Rtgs">Rtgs</option>
-                      <option value="Commitments">Commitments</option>
-                      <option value="Others">Others</option>
-                    </>
-                  ) : (
-                    <option value="Rtgs">Rtgs</option>
-                  )}
-                </select>
-              </div>
+          <div className="space-y-3">
+            <div className="rounded-2xl border border-slate-200 bg-white p-4">
+              <label className="block text-xs font-semibold text-slate-700 mb-1">What?</label>
+              <select
+                value={effectivePostType}
+                onChange={(e) => {
+                  if (!isSuperAdmin) return;
+                  setPostType(e.target.value);
+                  setGenerateError('');
+                }}
+                disabled={!isSuperAdmin}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm disabled:bg-slate-50 disabled:text-slate-700"
+              >
+                {isSuperAdmin ? (
+                  POST_TYPES.map((type) => (
+                    <option key={type} value={type}>
+                      {type}
+                    </option>
+                  ))
+                ) : (
+                  <option value="Rtgs">Rtgs</option>
+                )}
+              </select>
+            </div>
 
-              {effectivePostType === 'Rtgs' ? (
-                <div className="space-y-3">
-                  <RtgsComposer
-                    rtgsSubtype={rtgsSubtype}
-                    onChangeSubtype={setRtgsSubtype}
-                    selectedBank={selectedBank}
-                    onChangeBank={setSelectedBank}
-                    amount={rtgsAmount}
-                    onChangeAmount={setRtgsAmount}
-                    userProfile={currentUser}
-                  />
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Expire After
-                    </label>
-                    <select
-                      value={rtgsExpiryMs}
-                      onChange={(e) => setRtgsExpiryMs(Number(e.target.value))}
-                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm"
-                    >
-                      {EXPIRY_OPTIONS.map((opt) => (
-                        <option key={opt.label} value={opt.ms}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  {isAnnouncementComposer && (
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Subject
-                      </label>
-                      <input
-                        type="text"
-                        value={announcementSubject}
-                        onChange={(e) => setAnnouncementSubject(e.target.value)}
-                        placeholder="e.g., Happy new year all managers"
-                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm select-text"
+            {isLettersComposer ? (
+              <LetterComposer
+                currentUser={currentUser}
+                onGenerateAi={handleGenerateLetterAi}
+                onSaveAudit={(action, detail) => addLog(action, detail)}
+              />
+            ) : (
+              <form onSubmit={handlePublish} className="space-y-3">
+                <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
+                  {effectivePostType === 'Rtgs' ? (
+                    <div className="space-y-3">
+                      <RtgsComposer
+                        rtgsSubtype={rtgsSubtype}
+                        onChangeSubtype={setRtgsSubtype}
+                        selectedBank={selectedBank}
+                        onChangeBank={setSelectedBank}
+                        amount={rtgsAmount}
+                        onChangeAmount={setRtgsAmount}
+                        userProfile={currentUser}
                       />
-                    </div>
-                  )}
-
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="block text-xs font-semibold text-slate-700">
-                        Your Post
-                      </label>
-                      {isAnnouncementComposer && (
-                        <button
-                          type="button"
-                          onClick={handleGenerateAnnouncement}
-                          disabled={isGenerating || isPublishing}
-                          className="rounded-lg bg-[#E65100] px-3 py-1 text-xs font-semibold text-white hover:bg-[#cc4700] disabled:opacity-60"
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          Expire After
+                        </label>
+                        <select
+                          value={rtgsExpiryMs}
+                          onChange={(e) => setRtgsExpiryMs(Number(e.target.value))}
+                          className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm"
                         >
-                          {isGenerating ? 'Generating...' : 'Generate'}
-                        </button>
+                          {EXPIRY_OPTIONS.map((opt) => (
+                            <option key={opt.label} value={opt.ms}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {isAnnouncementComposer && (
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 mb-1">
+                            Subject
+                          </label>
+                          <input
+                            type="text"
+                            value={announcementSubject}
+                            onChange={(e) => setAnnouncementSubject(e.target.value)}
+                            placeholder="e.g., Happy new year all managers"
+                            className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm select-text"
+                          />
+                        </div>
+                      )}
+
+                      <div>
+                        <div className="flex items-center justify-between mb-1">
+                          <label className="block text-xs font-semibold text-slate-700">
+                            Your Post
+                          </label>
+                          {isAnnouncementComposer && (
+                            <button
+                              type="button"
+                              onClick={handleGenerateAnnouncement}
+                              disabled={isGenerating || isPublishing}
+                              className="rounded-lg bg-[#E65100] px-3 py-1 text-xs font-semibold text-white hover:bg-[#cc4700] disabled:opacity-60"
+                            >
+                              {isGenerating ? 'Generating...' : 'Generate'}
+                            </button>
+                          )}
+                        </div>
+                        <textarea
+                          rows={6}
+                          value={postBody}
+                          onChange={(e) => setPostBody(e.target.value)}
+                          placeholder={
+                            isAnnouncementComposer
+                              ? 'Optional details (or leave blank and click Generate from Subject)...'
+                              : 'Write your post...'
+                          }
+                          className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm whitespace-pre-line select-text"
+                        />
+                        {generateError && (
+                          <div className="mt-1 text-xs text-red-600">{generateError}</div>
+                        )}
+                      </div>
+
+                      {effectivePostType === 'Commitments' && (
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 mb-1">
+                            Expire After
+                          </label>
+                          <select
+                            value={rtgsExpiryMs}
+                            onChange={(e) => setRtgsExpiryMs(Number(e.target.value))}
+                            className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm"
+                          >
+                            {EXPIRY_OPTIONS.map((opt) => (
+                              <option key={opt.label} value={opt.ms}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
                       )}
                     </div>
-                    <textarea
-                      rows={6}
-                      value={postBody}
-                      onChange={(e) => setPostBody(e.target.value)}
-                      placeholder={
-                        isAnnouncementComposer
-                          ? 'Optional details (or leave blank and click Generate from Subject)...'
-                          : 'Write your post...'
-                      }
-                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm whitespace-pre-line select-text"
-                    />
-                    {generateError && (
-                      <div className="mt-1 text-xs text-red-600">{generateError}</div>
-                    )}
-                  </div>
-
-                  {effectivePostType === 'Commitments' && (
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Expire After
-                      </label>
-                      <select
-                        value={rtgsExpiryMs}
-                        onChange={(e) => setRtgsExpiryMs(Number(e.target.value))}
-                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm"
-                      >
-                        {EXPIRY_OPTIONS.map((opt) => (
-                          <option key={opt.label} value={opt.ms}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
                   )}
-                </div>
-              )}
 
-              <button
-                type="submit"
-                disabled={isPublishing || isGenerating}
-                className="w-full rounded-xl bg-[#26399A] py-2.5 text-sm font-semibold text-white hover:bg-[#1f2f80] disabled:opacity-60"
-              >
-                {isPublishing ? 'Publishing...' : 'Publish'}
-              </button>
-            </div>
-          </form>
+                  <button
+                    type="submit"
+                    disabled={isPublishing || isGenerating}
+                    className="w-full rounded-xl bg-[#26399A] py-2.5 text-sm font-semibold text-white hover:bg-[#1f2f80] disabled:opacity-60"
+                  >
+                    {isPublishing ? 'Publishing...' : 'Publish'}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
         )}
 
         {activeTab === 'admin' && isSuperAdmin && (
@@ -1568,9 +1558,7 @@ export default function App() {
 
             <form onSubmit={handleSaveProfile} className="space-y-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Full Name
-                </label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Full Name</label>
                 <input
                   value={profileFullName}
                   onChange={(e) => {
@@ -1583,9 +1571,7 @@ export default function App() {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Contact
-                </label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Contact</label>
                 <input
                   type="tel"
                   value={profileContact}
