@@ -5,9 +5,11 @@ import {
   sanitizeLetterBody,
 } from '../lib/letterGenerator';
 import {
+  buildProfileFooter,
   deriveConceptualSubject,
   exportLetterToA4Png,
   exportLetterToWord,
+  shareOrSaveA4ToGallery,
 } from '../lib/letterExport';
 
 const LANGUAGES = [
@@ -40,9 +42,7 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
   const senderName = currentUser?.fullName || currentUser?.name || 'Hussien Hirpo Boke';
   const senderTitle = currentUser?.roleTitle || 'Branch Manager';
   const senderBranch = currentUser?.branch || 'Arsi Negele Branch';
-  const footerLine =
-    currentUser?.letterFooter ||
-    'South Region · Awash Bank s.c · Arsi Negele · Tel: 0916820186 · Email: hussienh@awashbank.com · Addis Hawassa Road';
+  const footerLine = useMemo(() => buildProfileFooter(currentUser), [currentUser]);
 
   const isMemo = docType === DOC_TYPES.INTER_OFFICE_MEMO;
   const cleanBody = useMemo(() => sanitizeLetterBody(generatedText), [generatedText]);
@@ -126,7 +126,7 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
         footerText: footerLine,
         filename: `${refNo.replace(/\W+/g, '_')}.png`,
       });
-      setStatusMsg('PNG downloaded.');
+      setStatusMsg('PNG downloaded with logo & stamp.');
     } catch (err) {
       setStatusMsg(err?.message || 'PNG export failed.');
     }
@@ -134,7 +134,7 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
 
   async function handleCameraSaveA4() {
     try {
-      await exportLetterToA4Png({
+      const mode = await shareOrSaveA4ToGallery({
         refNo,
         dateStr,
         docType,
@@ -148,8 +148,13 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
         footerText: footerLine,
         filename: `${refNo.replace(/\W+/g, '_')}_A4.png`,
       });
-      setStatusMsg('A4 PNG saved with logo & stamp.');
+      setStatusMsg(
+        mode === 'shared'
+          ? 'Opened share sheet — choose Save Image / Gallery.'
+          : 'A4 PNG saved with logo & stamp.'
+      );
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       setStatusMsg(err?.message || 'A4 camera save failed.');
     }
   }
@@ -171,7 +176,7 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
         footerText: footerLine,
         filename: `${refNo.replace(/\W+/g, '_')}.doc`,
       });
-      setStatusMsg('Word file downloaded.');
+      setStatusMsg('Word file downloaded with logo & stamp.');
     } catch (err) {
       setStatusMsg(err?.message || 'Word export failed.');
     }
@@ -185,7 +190,9 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
       <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-4">
         <div>
           <h2 className="text-base font-bold text-[#26399A]">Document details</h2>
-          <p className="text-xs text-slate-500">Sender details come automatically from your profile.</p>
+          <p className="text-xs text-slate-500">
+            Sender details and footer come automatically from your profile.
+          </p>
         </div>
 
         {/* 1. Document Type */}
@@ -285,7 +292,10 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
             rows={4}
             maxLength={1500}
             value={subject}
-            onChange={(e) => setSubject(e.target.value)}
+            onChange={(e) => {
+              setSubject(e.target.value);
+              setLetterSubject('');
+            }}
             placeholder={
               isMemo
                 ? 'State the memo idea, action required, deadlines, and facts...'
@@ -423,8 +433,8 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
             type="button"
             onClick={handleCameraSaveA4}
             disabled={!cleanBody}
-            title="Save A4 PNG (Camera)"
-            aria-label="Save A4 PNG"
+            title="Save full A4 to Gallery / PNG"
+            aria-label="Save full A4 to Gallery"
             className="flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-40"
           >
             <svg
@@ -492,10 +502,11 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
               </div>
             )}
 
-            {/* Underlined Subject Line */}
+            {/* Subject Line: "Subject:" NOT underlined; conceptual subject text underlined */}
             {displaySubject && (
-              <div className="mb-5 text-[14px] font-bold underline underline-offset-4 text-[#111827]">
-                Subject: {displaySubject}
+              <div className="mb-5 text-[14px] font-bold text-[#111827]">
+                Subject:{' '}
+                <span className="underline underline-offset-4">{displaySubject}</span>
               </div>
             )}
 
@@ -533,7 +544,7 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
             </div>
           </div>
 
-          {/* Bottom Branch Footer */}
+          {/* Bottom Branch Footer from User Profile */}
           <div className="mt-8 border-t border-slate-400 pt-2 text-center text-[10px] text-slate-700">
             {footerLine}
           </div>
