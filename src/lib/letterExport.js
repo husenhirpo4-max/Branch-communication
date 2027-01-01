@@ -1,7 +1,16 @@
 import { sanitizeLetterBody } from './letterGenerator';
 
-const LOGO_PATH = '/banks/awash-bank.png';
-const STAMP_PATH = '/banks/stamp.PNG';
+const LOGO_CANDIDATES = [
+  '/banks/awash-bank.png',
+  '/banks/awash-bank.PNG',
+  '/banks/awash_bank.png',
+];
+
+const STAMP_CANDIDATES = [
+  '/banks/stamp.PNG',
+  '/banks/stamp.png',
+  '/banks/awash-stamp.png',
+];
 
 const A4_WIDTH_PX = 794;
 const A4_HEIGHT_PX = 1123;
@@ -40,7 +49,6 @@ export function deriveConceptualSubject(rawSubject = '', bodyText = '', language
 
   const lower = combined.toLowerCase();
 
-  // Extract optional delegated person name for crisp banking subjects
   const delegateMatch = combined.match(
     /\b(?:delegate|delegating|acting\s+for)\s+((?:ato|w\/ro|wozero|obbo|aadde|dr\.?|mr\.?|ms\.?)\s+[a-z]+(?:\s+[a-z]+){0,2})/i
   );
@@ -78,7 +86,6 @@ export function deriveConceptualSubject(rawSubject = '', bodyText = '', language
     }
   }
 
-  // English conceptual mapping
   if (lower.includes('delegate') || lower.includes('delegating') || lower.includes('acting')) {
     return delegateName
       ? `Acting Delegation Notice (${delegateName})`
@@ -103,7 +110,6 @@ export function deriveConceptualSubject(rawSubject = '', bodyText = '', language
     return 'Compliance & Audit Follow-Up';
   }
 
-  // Generic short conceptual fallback (no filler clauses, 4-6 capitalized words)
   const stripped = (rawSubject || combined)
     .replace(
       /^(?:informing\s+(?:as|that)|we\s+write\s+to\s+(?:inform|request)|request\s+for|regarding|subject\s*:)\s+/i,
@@ -128,53 +134,89 @@ export function deriveConceptualSubject(rawSubject = '', bodyText = '', language
     .join(' ');
 }
 
-export async function fetchAssetDataUrl(path) {
+async function fetchCandidateDataUrl(candidates = []) {
+  for (const path of candidates) {
+    try {
+      const res = await fetch(path, { cache: 'no-store' });
+      if (!res.ok) continue;
+      const blob = await res.blob();
+      if (!blob.type.startsWith('image/') && blob.size < 64) continue;
+      const dataUrl = await new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onloadend = () =>
+          resolve(typeof reader.result === 'string' ? reader.result : null);
+        reader.onerror = () => resolve(null);
+        reader.readAsDataURL(blob);
+      });
+      if (dataUrl && dataUrl.startsWith('data:image/')) return dataUrl;
+    } catch {
+      // Try next candidate path
+    }
+  }
+  return null;
+}
+
+function captureDomImgAsDataUrl(selectorAltFragment) {
+  if (typeof document === 'undefined') return null;
+  const imgs = Array.from(document.querySelectorAll('img'));
+  const match = imgs.find((img) => {
+    const alt = (img.getAttribute('alt') || '').toLowerCase();
+    const src = (img.getAttribute('src') || '').toLowerCase();
+    return (
+      (alt.includes(selectorAltFragment) || src.includes(selectorAltFragment)) &&
+      img.complete &&
+      img.naturalWidth > 0
+    );
+  });
+  if (!match) return null;
+
   try {
-    const res = await fetch(path, { cache: 'force-cache' });
-    if (!res.ok) return null;
-    const blob = await res.blob();
-    return await new Promise((resolve) => {
-      const reader = new FileReader();
-      reader.onloadend = () =>
-        resolve(typeof reader.result === 'string' ? reader.result : null);
-      reader.onerror = () => resolve(null);
-      reader.readAsDataURL(blob);
-    });
+    const canvas = document.createElement('canvas');
+    canvas.width = match.naturalWidth;
+    canvas.height = match.naturalHeight;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(match, 0, 0);
+    return canvas.toDataURL('image/png');
   } catch {
     return null;
   }
 }
 
-/**
- * Converts near-white pixels in a stamp/signature image to alpha=0
- * so exports have a true transparent overlay without relying on CSS blend modes.
- */
-async function removeWhiteBackgroundToDataUrl(pathOrDataUrl, threshold = 235) {
-  if (!pathOrDataUrl) return null;
+async function loadImageElement(src) {
+  if (!src) return null;
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
   try {
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
     await new Promise((resolve, reject) => {
       img.onload = resolve;
       img.onerror = reject;
-      img.src = pathOrDataUrl;
+      img.src = src;
     });
+    if (img.decode) await img.decode().catch(() => {});
+    return img.naturalWidth > 0 ? img : null;
+  } catch {
+    return null;
+  }
+}
 
+async function removeWhiteBackgroundToDataUrl(src, threshold = 235) {
+  const img = await loadImageElement(src);
+  if (!img) return src || null;
+
+  try {
     const canvas = document.createElement('canvas');
-    canvas.width = img.naturalWidth || img.width;
-    canvas.height = img.naturalHeight || img.height;
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
     const ctx = canvas.getContext('2d');
-    if (!ctx) return pathOrDataUrl;
+    if (!ctx) return src;
 
     ctx.drawImage(img, 0, 0);
     const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
     const data = imageData.data;
 
     for (let i = 0; i < data.length; i += 4) {
-      const r = data[i];
-      const g = data[i + 1];
-      const b = data[i + 2];
-      if (r >= threshold && g >= threshold && b >= threshold) {
+      if (data[i] >= threshold && data[i + 1] >= threshold && data[i + 2] >= threshold) {
         data[i + 3] = 0;
       }
     }
@@ -182,8 +224,19 @@ async function removeWhiteBackgroundToDataUrl(pathOrDataUrl, threshold = 235) {
     ctx.putImageData(imageData, 0, 0);
     return canvas.toDataURL('image/png');
   } catch {
-    return pathOrDataUrl;
+    return src;
   }
+}
+
+async function resolveBrandAssets() {
+  const logoFromDom = captureDomImgAsDataUrl('awash');
+  const stampFromDom = captureDomImgAsDataUrl('stamp');
+
+  const logoData = logoFromDom || (await fetchCandidateDataUrl(LOGO_CANDIDATES));
+  const stampRaw = stampFromDom || (await fetchCandidateDataUrl(STAMP_CANDIDATES));
+  const stampData = stampRaw ? await removeWhiteBackgroundToDataUrl(stampRaw) : null;
+
+  return { logoData, stampData };
 }
 
 function escapeHtml(value = '') {
@@ -198,32 +251,175 @@ function dataUrlToBlob(dataUrl) {
   const [header, base64] = dataUrl.split(',');
   const mime = (header.match(/data:([^;]+)/) || [])[1] || 'image/png';
   const binary = atob(base64);
-  const len = binary.length;
-  const bytes = new Uint8Array(len);
-  for (let i = 0; i < len; i++) bytes[i] = binary.charCodeAt(i);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
   return new Blob([bytes], { type: mime });
 }
 
-async function renderA4PngDataUrl({
-  refNo = '',
-  dateStr = '',
-  docType = 'Official Letter to Branch',
-  recipientName = '',
-  recipientAddress = '',
-  subject = '',
-  bodyText = '',
-  senderName = '',
-  senderTitle = '',
-  senderBranch = '',
-  footerText = '',
-}) {
-  const origin = typeof window !== 'undefined' ? window.location.origin : '';
-  const logoRaw = (await fetchAssetDataUrl(LOGO_PATH)) || `${origin}${LOGO_PATH}`;
-  const stampRaw = (await fetchAssetDataUrl(STAMP_PATH)) || `${origin}${STAMP_PATH}`;
-  const stampTransparent = await removeWhiteBackgroundToDataUrl(stampRaw);
+function drawFittedImage(ctx, img, x, y, maxW, maxH, alignRight = false) {
+  if (!img || !img.naturalWidth || !img.naturalHeight) return;
+  const ratio = Math.min(maxW / img.naturalWidth, maxH / img.naturalHeight);
+  const w = img.naturalWidth * ratio;
+  const h = img.naturalHeight * ratio;
+  const drawX = alignRight ? x + (maxW - w) : x;
+  ctx.drawImage(img, drawX, y, w, h);
+}
 
-  const cleanBody = sanitizeLetterBody(bodyText);
-  const isMemo = docType === 'Inter Office Memo';
+/**
+ * Fallback direct-Canvas A4 PNG renderer so logo & stamp are guaranteed
+ * even if html-to-image drops embedded images in a browser/WebView.
+ */
+async function renderDirectCanvasFallback(params, logoData, stampData) {
+  const scale = 2;
+  const canvas = document.createElement('canvas');
+  canvas.width = A4_WIDTH_PX * scale;
+  canvas.height = A4_HEIGHT_PX * scale;
+  const ctx = canvas.getContext('2d');
+  ctx.scale(scale, scale);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, A4_WIDTH_PX, A4_HEIGHT_PX);
+
+  const padX = 82;
+  const padTop = 56;
+  const contentW = A4_WIDTH_PX - padX * 2;
+  let y = padTop;
+
+  const logoImg = await loadImageElement(logoData);
+  const stampImg = await loadImageElement(stampData);
+
+  if (logoImg) {
+    drawFittedImage(ctx, logoImg, A4_WIDTH_PX - padX - 240, y, 240, 82, true);
+    y += 92;
+  }
+
+  ctx.fillStyle = '#111827';
+  ctx.font = '14px "Times New Roman", Georgia, serif';
+  ctx.textAlign = 'right';
+
+  const drawRightMeta = (label, value) => {
+    const valText = value || '—';
+    const labelW = ctx.measureText(`${label} `).width;
+    const valW = ctx.measureText(valText).width;
+    const xRight = A4_WIDTH_PX - padX;
+    ctx.font = 'bold 14px "Times New Roman", Georgia, serif';
+    ctx.fillText(label, xRight - valW - 6, y);
+    ctx.font = '14px "Times New Roman", Georgia, serif';
+    ctx.fillText(valText, xRight, y);
+    ctx.beginPath();
+    ctx.moveTo(xRight - valW, y + 3);
+    ctx.lineTo(xRight, y + 3);
+    ctx.strokeStyle = '#111827';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    y += 22;
+  };
+
+  drawRightMeta('Ref. No.:', params.refNo);
+  drawRightMeta('Date:', params.dateStr);
+  y += 12;
+
+  ctx.textAlign = 'left';
+  const isMemo = params.docType === 'Inter Office Memo';
+  if (isMemo) {
+    ctx.font = 'bold 15px "Times New Roman", Georgia, serif';
+    ctx.fillText(`TO: ${params.recipientName || 'Concerned Staff'}`, padX, y);
+    y += 22;
+    ctx.fillText(`FROM: ${params.senderName} (${params.senderTitle})`, padX, y);
+    y += 28;
+  } else {
+    ctx.font = 'bold 15px "Times New Roman", Georgia, serif';
+    ctx.fillText(params.recipientName || 'Concerned Official', padX, y);
+    y += 20;
+    if (params.recipientAddress) {
+      ctx.font = '15px "Times New Roman", Georgia, serif';
+      ctx.fillText(params.recipientAddress, padX, y);
+      y += 24;
+    }
+  }
+
+  if (params.subject) {
+    ctx.font = 'bold 15px "Times New Roman", Georgia, serif';
+    const prefix = 'Subject: ';
+    ctx.fillText(prefix, padX, y);
+    const prefixW = ctx.measureText(prefix).width;
+    ctx.fillText(params.subject, padX + prefixW, y);
+    const subjW = ctx.measureText(params.subject).width;
+    ctx.beginPath();
+    ctx.moveTo(padX + prefixW, y + 3);
+    ctx.lineTo(padX + prefixW + subjW, y + 3);
+    ctx.strokeStyle = '#111827';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    y += 30;
+  }
+
+  const cleanBody = sanitizeLetterBody(params.bodyText);
+  const paras = cleanBody.split(/\n{2,}/).filter(Boolean);
+  ctx.font = '15px "Times New Roman", Georgia, serif';
+
+  for (const para of paras) {
+    const words = para.split(/\s+/);
+    let line = '';
+    for (const word of words) {
+      const test = line ? `${line} ${word}` : word;
+      if (ctx.measureText(test).width > contentW && line) {
+        ctx.fillText(line, padX, y);
+        y += 24;
+        line = word;
+      } else {
+        line = test;
+      }
+    }
+    if (line) {
+      ctx.fillText(line, padX, y);
+      y += 34;
+    }
+  }
+
+  y += 10;
+  ctx.fillText('Sincerely,', padX, y);
+  y += 8;
+
+  if (stampImg) {
+    drawFittedImage(ctx, stampImg, padX, y, 200, 76, false);
+    y += 84;
+  } else {
+    y += 64;
+  }
+
+  ctx.font = 'bold 15px "Times New Roman", Georgia, serif';
+  ctx.fillText(params.senderName || '', padX, y);
+  y += 20;
+  ctx.font = '15px "Times New Roman", Georgia, serif';
+  if (params.senderTitle) {
+    ctx.fillText(params.senderTitle, padX, y);
+    y += 20;
+  }
+  if (params.senderBranch) {
+    ctx.fillText(params.senderBranch, padX, y);
+  }
+
+  const footerY = A4_HEIGHT_PX - 48;
+  ctx.beginPath();
+  ctx.moveTo(padX, footerY - 12);
+  ctx.lineTo(A4_WIDTH_PX - padX, footerY - 12);
+  ctx.strokeStyle = '#9ca3af';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.font = '11px "Times New Roman", Georgia, serif';
+  ctx.fillStyle = '#374151';
+  ctx.fillText(params.footerText || '', A4_WIDTH_PX / 2, footerY);
+
+  return canvas.toDataURL('image/png');
+}
+
+async function renderA4PngDataUrl(params) {
+  const { logoData, stampData } = await resolveBrandAssets();
+  const cleanBody = sanitizeLetterBody(params.bodyText);
+  const isMemo = params.docType === 'Inter Office Memo';
 
   const paragraphs = cleanBody
     .split(/\n{2,}/)
@@ -237,16 +433,16 @@ async function renderA4PngDataUrl({
 
   const recipientHtml = isMemo
     ? `<div style="margin-bottom:18px;font-size:15px;line-height:1.45;">
-         <div><strong>TO:</strong> ${escapeHtml(recipientName || 'Concerned Staff')}</div>
-         <div><strong>FROM:</strong> ${escapeHtml(senderName)} (${escapeHtml(senderTitle)})</div>
+         <div><strong>TO:</strong> ${escapeHtml(params.recipientName || 'Concerned Staff')}</div>
+         <div><strong>FROM:</strong> ${escapeHtml(params.senderName)} (${escapeHtml(params.senderTitle)})</div>
        </div>`
     : `<div style="margin-bottom:18px;font-size:15px;line-height:1.4;">
-         <div style="font-weight:700;">${escapeHtml(recipientName || 'Concerned Official')}</div>
-         ${recipientAddress ? `<div>${escapeHtml(recipientAddress)}</div>` : ''}
+         <div style="font-weight:700;">${escapeHtml(params.recipientName || 'Concerned Official')}</div>
+         ${params.recipientAddress ? `<div>${escapeHtml(params.recipientAddress)}</div>` : ''}
        </div>`;
 
-  const subjectHtml = subject
-    ? `<div style="margin-bottom:18px;font-size:15px;font-weight:700;">Subject: <span style="text-decoration:underline;text-underline-offset:3px;">${escapeHtml(subject)}</span></div>`
+  const subjectHtml = params.subject
+    ? `<div style="margin-bottom:18px;font-size:15px;font-weight:700;">Subject: <span style="text-decoration:underline;text-underline-offset:3px;">${escapeHtml(params.subject)}</span></div>`
     : '';
 
   const host = document.createElement('div');
@@ -262,10 +458,10 @@ async function renderA4PngDataUrl({
     <div style="width:${A4_WIDTH_PX}px;min-height:${A4_HEIGHT_PX}px;padding:56px 82px 48px 82px;box-sizing:border-box;display:flex;flex-direction:column;justify-content:space-between;background:#ffffff;color:#111827;font-family:'Times New Roman',Georgia,serif;">
       <div>
         <div style="display:flex;flex-direction:column;align-items:flex-end;margin-bottom:26px;">
-          <img src="${escapeHtml(logoRaw)}" alt="Awash Bank" style="height:82px;width:auto;object-fit:contain;display:block;" />
+          ${logoData ? `<img src="${escapeHtml(logoData)}" alt="Awash Bank" style="height:82px;width:auto;object-fit:contain;display:block;" />` : ''}
           <div style="margin-top:8px;text-align:right;font-size:14px;line-height:1.55;">
-            <div><strong>Ref. No.:</strong> <span style="text-decoration:underline;text-underline-offset:3px;">${escapeHtml(refNo || '—')}</span></div>
-            <div><strong>Date:</strong> <span style="text-decoration:underline;text-underline-offset:3px;">${escapeHtml(dateStr || '—')}</span></div>
+            <div><strong>Ref. No.:</strong> <span style="text-decoration:underline;text-underline-offset:3px;">${escapeHtml(params.refNo || '—')}</span></div>
+            <div><strong>Date:</strong> <span style="text-decoration:underline;text-underline-offset:3px;">${escapeHtml(params.dateStr || '—')}</span></div>
           </div>
         </div>
         ${recipientHtml}
@@ -274,15 +470,15 @@ async function renderA4PngDataUrl({
         <div style="margin-top:24px;font-size:15px;line-height:1.42;">
           <div>Sincerely,</div>
           <div style="margin:4px 0;height:78px;display:flex;align-items:center;">
-            <img src="${escapeHtml(stampTransparent || stampRaw)}" alt="Stamp and Signature" style="height:74px;width:auto;object-fit:contain;display:block;" />
+            ${stampData ? `<img src="${escapeHtml(stampData)}" alt="Stamp and Signature" style="height:74px;width:auto;object-fit:contain;display:block;" />` : ''}
           </div>
-          <div style="font-weight:700;">${escapeHtml(senderName)}</div>
-          <div>${escapeHtml(senderTitle)}</div>
-          <div>${escapeHtml(senderBranch)}</div>
+          <div style="font-weight:700;">${escapeHtml(params.senderName)}</div>
+          <div>${escapeHtml(params.senderTitle)}</div>
+          <div>${escapeHtml(params.senderBranch)}</div>
         </div>
       </div>
       <div style="margin-top:28px;border-top:1px solid #9ca3af;padding-top:8px;text-align:center;font-size:11px;color:#374151;">
-        ${escapeHtml(footerText)}
+        ${escapeHtml(params.footerText || '')}
       </div>
     </div>
   `;
@@ -304,13 +500,21 @@ async function renderA4PngDataUrl({
     );
 
     const { toPng } = await import('html-to-image');
-    return await toPng(host.firstElementChild, {
+    const dataUrl = await toPng(host.firstElementChild, {
       cacheBust: true,
       pixelRatio: 2,
       backgroundColor: '#ffffff',
       width: A4_WIDTH_PX,
       height: A4_HEIGHT_PX,
     });
+
+    const missingLogo = logoData && dataUrl.length < 15000;
+    if (missingLogo) {
+      return await renderDirectCanvasFallback(params, logoData, stampData);
+    }
+    return dataUrl;
+  } catch {
+    return await renderDirectCanvasFallback(params, logoData, stampData);
   } finally {
     host.remove();
   }
@@ -326,10 +530,6 @@ export async function exportLetterToA4Png(params) {
   return dataUrl;
 }
 
-/**
- * Triggers native mobile share sheet (Save to Photos / Gallery on iOS & Android)
- * with automatic PNG download fallback.
- */
 export async function shareOrSaveA4ToGallery(params) {
   const filename = params.filename || 'awash-bank-letter-A4.png';
   const dataUrl = await renderA4PngDataUrl(params);
@@ -370,10 +570,7 @@ export async function exportLetterToWord({
   footerText = '',
   filename = 'awash-bank-letter.doc',
 }) {
-  const origin = typeof window !== 'undefined' ? window.location.origin : '';
-  const logoData = (await fetchAssetDataUrl(LOGO_PATH)) || `${origin}${LOGO_PATH}`;
-  const stampRaw = (await fetchAssetDataUrl(STAMP_PATH)) || `${origin}${STAMP_PATH}`;
-  const stampData = (await removeWhiteBackgroundToDataUrl(stampRaw)) || stampRaw;
+  const { logoData, stampData } = await resolveBrandAssets();
 
   const cleanBody = sanitizeLetterBody(bodyText);
   const paragraphs = cleanBody
@@ -414,7 +611,7 @@ export async function exportLetterToWord({
   <table class="header-table">
     <tr>
       <td align="right" valign="top">
-        <img src="${escapeHtml(logoData)}" alt="Awash Bank" class="logo-img" />
+        ${logoData ? `<img src="${escapeHtml(logoData)}" alt="Awash Bank" class="logo-img" />` : ''}
         <div class="meta">
           <div><strong>Ref. No.:</strong> <u>${escapeHtml(refNo)}</u></div>
           <div><strong>Date:</strong> <u>${escapeHtml(dateStr)}</u></div>
@@ -427,7 +624,7 @@ export async function exportLetterToWord({
   ${paragraphs}
   <div class="signoff">
     <div>Sincerely,</div>
-    <img src="${escapeHtml(stampData)}" alt="Stamp and Signature" class="stamp-img" />
+    ${stampData ? `<img src="${escapeHtml(stampData)}" alt="Stamp and Signature" class="stamp-img" />` : ''}
     <div style="font-weight:700;">${escapeHtml(senderName)}</div>
     <div>${escapeHtml(senderTitle)}</div>
     <div>${escapeHtml(senderBranch)}</div>
