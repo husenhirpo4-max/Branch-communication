@@ -191,6 +191,47 @@ export async function upsertUserToSupabase(user) {
   }
 }
 
+export async function deleteUserFromSupabase(username, { hardDelete = false } = {}) {
+  if (!supabase) {
+    return { synced: false, mode: null, error: new Error('Supabase client not initialized') };
+  }
+
+  const clean = String(username || '').trim().toLowerCase();
+  if (!clean) {
+    return { synced: false, mode: null, error: new Error('Username is required') };
+  }
+
+  try {
+    if (!hardDelete) {
+      const soft = await supabase
+        .from('bf_users')
+        .update({ active: false })
+        .eq('username', clean)
+        .select('username');
+
+      if (!soft.error) {
+        return { synced: true, mode: 'soft', data: soft.data, error: null };
+      }
+    }
+
+    const hard = await supabase
+      .from('bf_users')
+      .delete()
+      .eq('username', clean)
+      .select('username');
+
+    if (hard.error) {
+      console.error('deleteUserFromSupabase failed:', hard.error);
+      return { synced: false, mode: 'hard', data: null, error: hard.error };
+    }
+
+    return { synced: true, mode: 'hard', data: hard.data, error: null };
+  } catch (error) {
+    console.error('deleteUserFromSupabase threw:', error);
+    return { synced: false, mode: null, error };
+  }
+}
+
 export async function loadPostsFromSupabase() {
   if (!supabase) return null;
   try {
