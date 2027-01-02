@@ -58,7 +58,7 @@ function deriveConceptualFallbackSubject(text = '') {
   if (/\b(expense|birr|etb|entertain|welfare|allowance)\b/.test(lower)) {
     return 'Request for Approval of Staff Welfare Expenditure';
   }
-  if (/\b(audit|auditor)\b/.test(lower) && /\b(handover|handing|taking over|transition)\b/.test(lower)) {
+  if (/\b(audit|auditor)\b/.test(lower) && /\b(handover|handing|transition)\b/.test(lower)) {
     return 'Request for Auditor Assignment for Branch Handover';
   }
   if (/\b(audit|auditor)\b/.test(lower) && /\b(investigat|incident|discrepanc)\b/.test(lower)) {
@@ -75,6 +75,7 @@ function localFallback(subject = '', note = '', options = {}) {
 
   const branch = normalizeWhitespace(options.branchName || 'Arsi Negele');
   const lower = primary.toLowerCase();
+  const isExpand = Boolean(options.expand);
 
   if (options.mode === 'letter' || options.docType) {
     const topic = stripTrailingPunctuation(cleanNote || cleanSubject);
@@ -95,32 +96,21 @@ function localFallback(subject = '', note = '', options = {}) {
 
   const aud = extractAudience(primary);
   const noteBlock =
-    cleanSubject && cleanNote
+    cleanSubject && cleanNote && !isExpand
       ? `\n\n${toSentenceCase(stripTrailingPunctuation(cleanNote))}.`
       : '';
 
-  if (
-    /\b(welcome|onboard)\b/.test(lower) &&
-    /\b(meeting|briefing|session|assembly)\b/.test(lower)
-  ) {
-    return [
-      aud.greeting,
-      `You are all warmly welcome to today’s meeting. Your presence, active participation, and valuable contributions are highly appreciated.${noteBlock}`,
-      'Let us have a productive and fruitful discussion focused on our priorities, challenges, and strategies for achieving better results.',
-      'Once again, welcome everyone!',
-    ].join('\n\n');
-  }
-
-  if (/\b(welcome|onboard|onboarding|join|joined)\b/.test(lower)) {
-    return [
-      aud.isManagers
-        ? 'A Warm Welcome to All Branch Managers!'
-        : `A Warm Welcome to ${toSentenceCase(stripTrailingPunctuation(primary))}!`,
-      'Dear All,',
-      `You are all warmly welcome. We are delighted to have you here. Let us continue working together with strong commitment, teamwork, accountability, and a shared vision of achieving outstanding results.${noteBlock}`,
-      'Wishing everyone a productive and successful engagement!',
-      'Welcome aboard!',
-    ].join('\n\n');
+  if (/\b(birthday|b-day)\b/.test(lower)) {
+    const nameMatch = primary.match(/\bto\s+([A-Za-z][A-Za-z\s'-]{1,30})/i);
+    const targetName = nameMatch ? toSentenceCase(nameMatch[1].trim()) : 'you';
+    if (isExpand) {
+      return [
+        `Happy birthday, ${targetName}! Today is a wonderful milestone to celebrate not only another year of life, but also the warmth, energy, and character you bring to everyone around you.`,
+        `May this new chapter open doors to bold opportunities, steady health, lasting peace, and achievements that exceed your expectations. May every challenge turn into momentum and every goal feel closer within reach.`,
+        `Here’s to memorable moments with family and friends, renewed inspiration, and a year overflowing with gratitude and joy.`,
+      ].join('\n\n');
+    }
+    return `Happy birthday, ${targetName}! Wishing you a fantastic day filled with happiness, health, and great memories.`;
   }
 
   if (/\b(new year|happy new year|eid|christmas|holiday|greetings?)\b/.test(lower)) {
@@ -136,33 +126,30 @@ function localFallback(subject = '', note = '', options = {}) {
         : 'Happy New Year, Dear Colleagues!'
       : `${occasion}, ${aud.greeting.replace(',', '!')}`;
 
+    if (isExpand) {
+      return [
+        salutation,
+        `As we step into a fresh cycle, may this season mark a decisive leap forward—bringing clarity of vision, resilient leadership, and meaningful momentum across every initiative you guide.${noteBlock}`,
+        `May your teams stay energized, united, and accountable, turning everyday execution into lasting impact and measurable excellence.`,
+        `Wishing you and your loved ones vitality, peace, and prosperity in every week ahead.`,
+      ].join('\n\n');
+    }
+
     return [
       salutation,
       `Wishing you all a prosperous, successful, and rewarding ${
         isNewYear ? 'New Year' : stripTrailingPunctuation(primary)
       } filled with good health, renewed energy, and remarkable achievements.${noteBlock}`,
-      'May this bring us stronger teamwork, greater commitment, and outstanding performance as we work together toward achieving our organizational goals.',
-      'Wishing you and your families a wonderful New Year!',
-      `${occasion}!`,
+      'May this bring us stronger teamwork, greater commitment, and outstanding performance.',
     ].join('\n\n');
   }
 
-  if (/\b(campaign|mobilization|target|targets|drive)\b/.test(lower)) {
+  if (isExpand) {
     return [
-      aud.managerGreeting,
-      `Please be prepared for ${toSentenceCase(stripTrailingPunctuation(primary))}. Ensure that ${aud.group} are well organized, adequately prepared, and ready to actively participate in achieving our targets.${noteBlock}`,
-      'Let us start strong, work together, and deliver outstanding results.',
+      aud.greeting,
+      `Building on ${stripTrailingPunctuation(primary)}, let’s treat this as an opportunity to elevate standards, sharpen coordination, and deliver stronger outcomes.${noteBlock}`,
+      `Beyond the immediate update, focus on clear ownership, timely follow-through, and open communication so no priority slips through the cracks.`,
       aud.closing,
-      'Thank you.',
-    ].join('\n\n');
-  }
-
-  if (/\b(meeting|briefing|session|assembly|zoom|teams)\b/.test(lower)) {
-    return [
-      aud.managerGreeting,
-      `Please be informed regarding ${stripTrailingPunctuation(primary)}. All concerned participants are expected to attend on time.${noteBlock}`,
-      'Your presence and punctuality are highly appreciated.',
-      'Thank you.',
     ].join('\n\n');
   }
 
@@ -186,13 +173,15 @@ async function fetchWithTimeout(url, init = {}, timeoutMs = DEFAULT_TIMEOUT_MS) 
 
 export async function formatAnnouncementMessage(rawInput = '', options = {}) {
   const subject = normalizeWhitespace(options.subject || '');
-  const note = normalizeWhitespace(rawInput);
-  const idea = subject || note;
+  const note = String(rawInput || '').trim();
+  const idea = subject || normalizeWhitespace(note);
 
   if (!idea) return '';
 
   const endpoint = options.endpoint || DEFAULT_ENDPOINT;
   const timeoutMs = options.timeoutMs || DEFAULT_TIMEOUT_MS;
+  const isExpand = Boolean(options.expand);
+  const expandLevel = Number(options.expandLevel || (isExpand ? 1 : 0));
 
   const headers = { 'Content-Type': 'application/json' };
   if (options.appToken) {
@@ -214,7 +203,10 @@ export async function formatAnnouncementMessage(rawInput = '', options = {}) {
           bodyParagraphs: options.bodyParagraphs ?? 'Auto',
           pageCount: options.pageCount ?? 1,
           subject,
-          note,
+          note: note.slice(0, 2000),
+          previousDraft: isExpand ? note.slice(0, 2000) : '',
+          expand: isExpand,
+          expandLevel,
           idea,
           branchName: normalizeWhitespace(options.branchName || ''),
           managerName: normalizeWhitespace(options.managerName || ''),
@@ -268,8 +260,11 @@ export function deriveLetterSubject({
   const cleanedFallback = cleanSubjectCandidate(fallbackSubject);
   const wordCount = cleanedFallback ? cleanedFallback.split(/\s+/).length : 0;
 
-  // Reject raw draft sentences/ideas as subjects so AI-rewritten subjects win
-  if (cleanedFallback && wordCount <= 11 && !/\b(to be used|our staffs|i am writing|we write)\b/i.test(cleanedFallback)) {
+  if (
+    cleanedFallback &&
+    wordCount <= 11 &&
+    !/\b(to be used|our staffs|i am writing|we write)\b/i.test(cleanedFallback)
+  ) {
     return cleanedFallback.slice(0, 100);
   }
 
