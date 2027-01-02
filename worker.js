@@ -221,24 +221,42 @@ function sanitizeAnnouncement(text) {
 async function handleAnnouncementCommand(body, env, preferred) {
   const subject = normalizeText(body.subject || body.idea || '', MAX_SUBJECT_LEN);
   const note = normalizeText(body.note || '', MAX_NOTE_LEN);
-  if (!subject && !note) {
+  const previousDraft = normalizeText(body.previousDraft || '', MAX_NOTE_LEN);
+  const isExpand = Boolean(body.expand && previousDraft);
+  const expandLevel = Math.min(4, Math.max(1, Number(body.expandLevel || 1)));
+
+  if (!subject && !note && !previousDraft) {
     return jsonResponse({ error: 'Subject or idea is required' }, 400);
   }
 
-  const systemPrompt = [
-    'You write short, direct announcements for the exact audience named in the Subject.',
-    'Never mention any bank, branch, area, region, or "on behalf of" unless explicitly typed in the Subject or Optional Note.',
-    'Never add subject headers, markdown fences, or signature blocks.',
-  ].join(' ');
+  const systemPrompt = isExpand
+    ? [
+        'You rewrite and expand an existing announcement draft into a stronger, broader, more vivid version.',
+        'Add richer ideas, deeper appreciation/impact, and 2-3 well-paced paragraphs while staying faithful to the Subject.',
+        'Never mention any bank, branch, area, region, or "on behalf of" unless explicitly typed in the Subject or draft.',
+        'Never add subject headers, markdown fences, or signature blocks.',
+      ].join(' ')
+    : [
+        'You write short, direct announcements for the exact audience named in the Subject.',
+        'Never mention any bank, branch, area, region, or "on behalf of" unless explicitly typed in the Subject or Optional Note.',
+        'Never add subject headers, markdown fences, or signature blocks.',
+      ].join(' ');
 
-  const userPrompt = [
-    `Subject: ${subject || note}`,
-    note && note.toLowerCase() !== subject.toLowerCase()
-      ? `Optional Note (use only if directly aligned): ${note}`
-      : '',
-  ]
-    .filter(Boolean)
-    .join('\n');
+  const userPrompt = isExpand
+    ? [
+        `Subject: ${subject || previousDraft}`,
+        `Expansion round: ${expandLevel}`,
+        `Current draft to make stronger, broader, and more impactful:\n${previousDraft}`,
+        'Instructions: Keep the core message, elevate the voice, introduce broader themes/angles, and avoid repeating the exact opening sentence.',
+      ].join('\n\n')
+    : [
+        `Subject: ${subject || note}`,
+        note && note.toLowerCase() !== subject.toLowerCase()
+          ? `Optional Note (use only if directly aligned): ${note}`
+          : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
 
   const raw = await runProviderChain({
     geminiKey: String(env.GEMINI_API_KEY || env.GOOGLE_API_KEY || '').trim(),
@@ -246,7 +264,7 @@ async function handleAnnouncementCommand(body, env, preferred) {
     preferred,
     systemPrompt,
     userPrompt,
-    temperature: 0.35,
+    temperature: isExpand ? 0.75 : 0.35,
     jsonMode: false,
   });
 
