@@ -12,6 +12,7 @@ import {
   resolveSenderProfile,
   shareOrSaveA4ToGallery,
 } from '../lib/letterExport';
+import { deriveLetterSubject } from '../utils/formatAnnouncement.js';
 
 const LANGUAGES = [
   { id: 'English', label: 'English', sub: 'English' },
@@ -78,15 +79,25 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
 
   const isMemo = docType === DOC_TYPES.INTER_OFFICE_MEMO;
   const cleanBody = useMemo(() => sanitizeLetterBody(generatedText), [generatedText]);
-  const displaySubject = useMemo(() => {
+
+  const fallbackSubject = useMemo(() => {
     if (letterSubject) return letterSubject;
     if (!subject.trim() && !cleanBody) return '';
     return resolveLetterSubject(subject, cleanBody, language);
   }, [letterSubject, subject, cleanBody, language]);
 
+  const finalSubject = useMemo(() => {
+    if (!cleanBody && !subject.trim() && !letterSubject) return '';
+    return deriveLetterSubject({
+      body: cleanBody,
+      fallbackSubject,
+      branchName: senderBranch,
+    });
+  }, [cleanBody, subject, letterSubject, fallbackSubject, senderBranch]);
+
   const pdfFileName = useMemo(
-    () => `${buildPdfBaseName(displaySubject || subject, refNo)}.pdf`,
-    [displaySubject, subject, refNo]
+    () => `${buildPdfBaseName(finalSubject || subject, refNo)}.pdf`,
+    [finalSubject, subject, refNo]
   );
 
   async function handleGenerate() {
@@ -98,7 +109,7 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
     setStatusMsg('');
     try {
       const conceptualTopic = resolveLetterSubject(subject, '', language);
-      const text = await generateLetterWithAI(
+      const aiResult = await generateLetterWithAI(
         {
           docType,
           language,
@@ -117,11 +128,26 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
         },
         onGenerateAi
       );
-      const sanitized = sanitizeLetterBody(text);
+
+      // Support both plain string responses and { body, subject } from App.jsx
+      const rawText =
+        aiResult && typeof aiResult === 'object' ? aiResult.body || '' : aiResult || '';
+      const aiSubject =
+        aiResult && typeof aiResult === 'object' ? aiResult.subject || '' : '';
+
+      const sanitized = sanitizeLetterBody(rawText);
       if (generatedText) setHistory((h) => [...h, generatedText]);
       setRedoStack([]);
       setGeneratedText(sanitized);
-      setLetterSubject(resolveLetterSubject(subject, sanitized, language));
+
+      const syncedSubject =
+        aiSubject ||
+        deriveLetterSubject({
+          body: sanitized,
+          fallbackSubject: resolveLetterSubject(subject, sanitized, language),
+          branchName: senderBranch,
+        });
+      setLetterSubject(syncedSubject);
       setIsEditing(false);
       onSaveAudit?.('LETTER_GENERATED', `${docType} (${language}) - ${refNo}`);
     } catch (err) {
@@ -155,7 +181,12 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
 
   function handleDownloadPdf() {
     const previousTitle = document.title;
-    const baseName = buildPdfBaseName(displaySubject || subject, refNo);
+    const syncedSubject = deriveLetterSubject({
+      body: cleanBody,
+      fallbackSubject: finalSubject || subject,
+      branchName: senderBranch,
+    });
+    const baseName = buildPdfBaseName(syncedSubject || subject, refNo);
     document.title = baseName;
 
     onSaveAudit?.(
@@ -175,20 +206,25 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
 
   async function handleDownloadPng() {
     try {
+      const syncedSubject = deriveLetterSubject({
+        body: cleanBody,
+        fallbackSubject: finalSubject || subject,
+        branchName: senderBranch,
+      });
       await exportLetterToA4Png({
         refNo,
         dateStr,
         docType,
         recipientName: recipientName.trim(),
         recipientAddress: recipientAddress.trim(),
-        subject: displaySubject,
+        subject: syncedSubject,
         bodyText: cleanBody,
         senderName,
         senderTitle,
         senderBranch,
         footerText: footerLine,
         includeStamp,
-        filename: `${buildPdfBaseName(displaySubject || subject, refNo)}.png`,
+        filename: `${buildPdfBaseName(syncedSubject || subject, refNo)}.png`,
       });
       setStatusMsg(
         includeStamp
@@ -202,20 +238,25 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
 
   async function handleCameraSaveA4() {
     try {
+      const syncedSubject = deriveLetterSubject({
+        body: cleanBody,
+        fallbackSubject: finalSubject || subject,
+        branchName: senderBranch,
+      });
       const mode = await shareOrSaveA4ToGallery({
         refNo,
         dateStr,
         docType,
         recipientName: recipientName.trim(),
         recipientAddress: recipientAddress.trim(),
-        subject: displaySubject,
+        subject: syncedSubject,
         bodyText: cleanBody,
         senderName,
         senderTitle,
         senderBranch,
         footerText: footerLine,
         includeStamp,
-        filename: `${buildPdfBaseName(displaySubject || subject, refNo)}_A4.png`,
+        filename: `${buildPdfBaseName(syncedSubject || subject, refNo)}_A4.png`,
       });
       setStatusMsg(
         mode === 'shared'
@@ -230,21 +271,26 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
 
   async function handleDownloadWord() {
     try {
+      const syncedSubject = deriveLetterSubject({
+        body: cleanBody,
+        fallbackSubject: finalSubject || subject,
+        branchName: senderBranch,
+      });
       await exportLetterToWord({
-        title: `${docType} - ${displaySubject || refNo}`,
+        title: `${docType} - ${syncedSubject || refNo}`,
         refNo,
         dateStr,
         docType,
         recipientName: recipientName.trim(),
         recipientAddress: recipientAddress.trim(),
-        subject: displaySubject,
+        subject: syncedSubject,
         bodyText: cleanBody,
         senderName,
         senderTitle,
         senderBranch,
         footerText: footerLine,
         includeStamp,
-        filename: `${buildPdfBaseName(displaySubject || subject, refNo)}.doc`,
+        filename: `${buildPdfBaseName(syncedSubject || subject, refNo)}.doc`,
       });
       setStatusMsg(
         includeStamp
@@ -627,10 +673,10 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
             )}
 
             {/* Subject Line: "Subject:" NOT underlined; conceptual subject text underlined */}
-            {displaySubject && (
+            {finalSubject && (
               <div className="mb-5 text-[14px] font-bold text-[#111827]">
                 Subject:{' '}
-                <span className="underline underline-offset-4">{displaySubject}</span>
+                <span className="underline underline-offset-4">{finalSubject}</span>
               </div>
             )}
 
