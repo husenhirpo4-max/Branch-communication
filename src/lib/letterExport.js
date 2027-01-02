@@ -364,8 +364,11 @@ async function removeWhiteBackgroundToDataUrl(src, threshold = 235) {
   }
 }
 
-async function resolveBrandAssets() {
+async function resolveBrandAssets({ includeStamp = true } = {}) {
   const logoData = await loadAssetAsDataUrl(LOGO_CANDIDATES);
+  if (!includeStamp) {
+    return { logoData, stampData: null };
+  }
   const stampRaw = await loadAssetAsDataUrl(STAMP_CANDIDATES);
   const stampData = stampRaw ? await removeWhiteBackgroundToDataUrl(stampRaw) : null;
   return { logoData, stampData: stampData || stampRaw };
@@ -414,6 +417,7 @@ function isCanvasMostlyBlank(ctx, w, h) {
 }
 
 async function renderDirectCanvasFallback(params, logoData, stampData) {
+  const includeStamp = params.includeStamp !== false;
   const scale = 2;
   const canvas = document.createElement('canvas');
   canvas.width = A4_WIDTH_PX * scale;
@@ -430,7 +434,7 @@ async function renderDirectCanvasFallback(params, logoData, stampData) {
   let y = padTop;
 
   const logoImg = await loadImageElement(logoData);
-  const stampImg = await loadImageElement(stampData);
+  const stampImg = includeStamp ? await loadImageElement(stampData) : null;
 
   if (logoImg) {
     drawFittedImage(ctx, logoImg, A4_WIDTH_PX - padX - LOGO_MAX_W_PX, y, LOGO_MAX_W_PX, LOGO_MAX_H_PX, true);
@@ -528,11 +532,11 @@ async function renderDirectCanvasFallback(params, logoData, stampData) {
   ctx.fillText('Sincerely,', padX, y);
   y += 8;
 
-  if (stampImg) {
+  if (includeStamp && stampImg) {
     drawFittedImage(ctx, stampImg, padX, y, 200, 76, false);
     y += 84;
   } else {
-    y += 64;
+    y += 48;
   }
 
   ctx.font = 'bold 15px "Times New Roman", Georgia, serif';
@@ -570,10 +574,11 @@ async function compositeAssetsOntoPng(
   stampData,
   { logoRect = null, stampRect = null } = {}
 ) {
+  const includeStamp = params.includeStamp !== false;
   const [baseImg, logoImg, stampImg] = await Promise.all([
     loadImageElement(pngDataUrl),
     loadImageElement(logoData),
-    loadImageElement(stampData),
+    includeStamp ? loadImageElement(stampData) : Promise.resolve(null),
   ]);
 
   if (!baseImg) {
@@ -612,7 +617,7 @@ async function compositeAssetsOntoPng(
     ctx.restore();
   }
 
-  if (stampImg) {
+  if (includeStamp && stampImg) {
     const maxW = (stampRect?.width || 210) * scaleX;
     const maxH = (stampRect?.height || 76) * scaleY;
     const ratio = Math.min(maxW / stampImg.naturalWidth, maxH / stampImg.naturalHeight);
@@ -635,7 +640,8 @@ async function compositeAssetsOntoPng(
 }
 
 async function renderA4PngDataUrl(params) {
-  const { logoData, stampData } = await resolveBrandAssets();
+  const includeStamp = params.includeStamp !== false;
+  const { logoData, stampData } = await resolveBrandAssets({ includeStamp });
   const cleanBody = sanitizeLetterBody(params.bodyText);
   const isMemo = params.docType === 'Inter Office Memo';
 
@@ -663,6 +669,12 @@ async function renderA4PngDataUrl(params) {
     ? `<div style="margin-bottom:18px;font-size:15px;font-weight:700;">Subject: <span style="text-decoration:underline;text-underline-offset:3px;">${escapeHtml(params.subject)}</span></div>`
     : '';
 
+  const stampBlockHtml = includeStamp
+    ? `<div data-stamp-slot="true" style="margin:4px 0;height:78px;width:210px;display:flex;align-items:center;">
+         ${stampData ? `<img src="${escapeHtml(stampData)}" alt="Stamp and Signature" style="height:74px;width:auto;object-fit:contain;display:block;" />` : ''}
+       </div>`
+    : `<div style="height:44px;"></div>`;
+
   const host = document.createElement('div');
   host.style.position = 'fixed';
   host.style.left = '-10000px';
@@ -689,9 +701,7 @@ async function renderA4PngDataUrl(params) {
         <div style="font-size:15px;line-height:1.58;">${paragraphs}</div>
         <div style="margin-top:24px;font-size:15px;line-height:1.42;">
           <div>Sincerely,</div>
-          <div data-stamp-slot="true" style="margin:4px 0;height:78px;width:210px;display:flex;align-items:center;">
-            ${stampData ? `<img src="${escapeHtml(stampData)}" alt="Stamp and Signature" style="height:74px;width:auto;object-fit:contain;display:block;" />` : ''}
-          </div>
+          ${stampBlockHtml}
           <div style="font-weight:700;">${escapeHtml(params.senderName)}</div>
           ${params.senderTitle ? `<div>${escapeHtml(params.senderTitle)}</div>` : ''}
           ${params.senderBranch ? `<div>${escapeHtml(params.senderBranch)}</div>` : ''}
@@ -721,7 +731,9 @@ async function renderA4PngDataUrl(params) {
     };
 
     const logoRect = toRelativeRect(pageEl.querySelector('[data-logo-slot="true"]'));
-    const stampRect = toRelativeRect(pageEl.querySelector('[data-stamp-slot="true"]'));
+    const stampRect = includeStamp
+      ? toRelativeRect(pageEl.querySelector('[data-stamp-slot="true"]'))
+      : null;
 
     const imgs = Array.from(host.querySelectorAll('img'));
     await Promise.all(
@@ -804,9 +816,10 @@ export async function exportLetterToWord({
   senderTitle = '',
   senderBranch = '',
   footerText = '',
+  includeStamp = true,
   filename = 'awash-bank-letter.doc',
 }) {
-  const { logoData, stampData } = await resolveBrandAssets();
+  const { logoData, stampData } = await resolveBrandAssets({ includeStamp });
 
   const cleanBody = sanitizeLetterBody(bodyText);
   const paragraphs = cleanBody
@@ -860,7 +873,7 @@ export async function exportLetterToWord({
   ${paragraphs}
   <div class="signoff">
     <div>Sincerely,</div>
-    ${stampData ? `<img src="${escapeHtml(stampData)}" alt="Stamp and Signature" class="stamp-img" />` : ''}
+    ${includeStamp && stampData ? `<img src="${escapeHtml(stampData)}" alt="Stamp and Signature" class="stamp-img" />` : '<div style="height:36pt;"></div>'}
     <div style="font-weight:700;">${escapeHtml(senderName)}</div>
     ${senderTitle ? `<div>${escapeHtml(senderTitle)}</div>` : ''}
     ${senderBranch ? `<div>${escapeHtml(senderBranch)}</div>` : ''}
