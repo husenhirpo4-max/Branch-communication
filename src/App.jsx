@@ -15,6 +15,7 @@ import {
   normalizePostRow,
   loadUsersFromSupabase,
   upsertUserToSupabase,
+  deleteUserFromSupabase,
   loadPostsFromSupabase,
   insertPostToSupabase,
   updatePostInSupabase,
@@ -800,17 +801,20 @@ export default function App() {
     );
   }, [currentUser?.username, activeTab, visiblePostsForCurrentTab]);
 
-  const addLog = (action, detail) => {
-    setLogs((prev) => [
-      {
-        id: `l-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        action,
-        detail,
-        actor: currentUser?.username || 'system',
-      },
-      ...prev,
-    ]);
-  };
+  const addLog = useCallback(
+    (action, detail) => {
+      setLogs((prev) => [
+        {
+          id: `l-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          action,
+          detail,
+          actor: currentUser?.username || 'system',
+        },
+        ...prev,
+      ]);
+    },
+    [currentUser?.username]
+  );
 
   const checkActiveDeviceSession = useCallback(async (username) => {
     if (!supabase?.channel) return false;
@@ -1437,7 +1441,7 @@ export default function App() {
       }
       addLog('DELETE_POST', `Post ${postId}`);
     },
-    [isSuperAdmin, removePostEverywhere, dashEditingPostId]
+    [isSuperAdmin, removePostEverywhere, dashEditingPostId, addLog]
   );
 
   const handleEditReply = (postId, replyId, text) => {
@@ -1561,7 +1565,7 @@ export default function App() {
     setAdminPasswordNotice(`Password reset for @${clean}. User must change it on next login.`);
   };
 
-  const handleDeleteUser = (username) => {
+  const handleDeleteUser = async (username) => {
     if (!isSuperAdmin) return;
     const clean = String(username || '').trim().toLowerCase();
     if (!clean) return;
@@ -1570,12 +1574,24 @@ export default function App() {
       setAdminPasswordNotice('Cannot delete the last remaining super admin account.');
       return;
     }
+
     setUsers((prev) => prev.filter((u) => String(u.username).toLowerCase() !== clean));
     if (resetTargetUsername.toLowerCase() === clean) {
       setResetTargetUsername('');
       setResetTempPassword('');
     }
-    addLog('DELETE_USER', `Deleted user @${clean}`);
+
+    const res = await deleteUserFromSupabase(clean);
+    if (res?.synced === false) {
+      setAdminNoticeTone('error');
+      setAdminPasswordNotice(
+        `Removed locally, but Supabase sync failed for @${clean}: ${res?.error?.message || 'check RLS'}`
+      );
+      addLog('DELETE_USER_SYNC_ERR', `@${clean}: ${res?.error?.message || 'failed'}`);
+      return;
+    }
+
+    addLog('DELETE_USER', `Deleted user @${clean} (${res.mode || 'synced'})`);
     setAdminNoticeTone('success');
     setAdminPasswordNotice(`Deleted user @${clean}.`);
   };
