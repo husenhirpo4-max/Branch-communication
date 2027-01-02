@@ -11,7 +11,7 @@ const POLLINATIONS_MODELS = [
 ];
 
 const MAX_SUBJECT_LEN = 240;
-const MAX_NOTE_LEN = 1200;
+const MAX_NOTE_LEN = 2000;
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX_REQUESTS = 20;
 
@@ -33,7 +33,7 @@ function stripMarkdownFences(text) {
   return String(text || '')
     .replace(/^```[a-zA-Z]*\n?/g, '')
     .replace(/\n?```$/g, '')
-    .replace(/^(output|message|announcement)\s*:\s*/i, '')
+    .replace(/^(output|message|announcement|letter)\s*:\s*/i, '')
     .trim();
 }
 
@@ -113,7 +113,7 @@ function isRequestAuthorized(request, url, env) {
   return { ok: true };
 }
 
-function buildPrompt(body) {
+function buildAnnouncementPrompt(body) {
   const subject = normalizeText(body?.subject || body?.idea || '', MAX_SUBJECT_LEN);
   const optionalNote = normalizeText(body?.note || '', MAX_NOTE_LEN);
   const branchName = normalizeText(body?.branchName || '', 120);
@@ -161,7 +161,54 @@ function buildPrompt(body) {
     .join('\n');
 }
 
-async function callGemini(apiKey, prompt) {
+function buildLetterPrompt(body) {
+  const subject = normalizeText(body?.subject || body?.idea || '', MAX_SUBJECT_LEN);
+  const details = normalizeText(body?.note || '', MAX_NOTE_LEN);
+  const docType = normalizeText(body?.docType || 'Official Letter to Branch', 120);
+  const language = normalizeText(body?.language || 'English', 60);
+  const recipientName = normalizeText(body?.recipientName || '', 160);
+  const recipientAddress = normalizeText(body?.recipientAddress || '', 160);
+  const branchName = normalizeText(body?.branchName || '', 120);
+  const managerName = normalizeText(body?.managerName || '', 120);
+  const bodyParagraphs = body?.bodyParagraphs ?? 'Auto';
+  const pageCount = body?.pageCount ?? 1;
+
+  const paragraphRule =
+    bodyParagraphs === 'Auto'
+      ? 'Use a well-structured number of paragraphs appropriate for the request.'
+      : `Write EXACTLY ${bodyParagraphs} body paragraph(s).`;
+
+  return [
+    'You are a senior banking correspondence officer at Awash Bank (Ethiopia).',
+    `Write the body of a ${docType} in ${language}.`,
+    'PRIMARY RULE: Follow the user’s exact Subject and Details faithfully. Never substitute an unrelated compliance, audit-response, or generic template.',
+    'Strict formatting rules:',
+    '- Return ONLY the body paragraphs separated by blank lines.',
+    '- Do NOT include Ref. No., Date, TO/FROM blocks, Recipient address, or Subject: lines.',
+    '- Do NOT include any salutation or greeting line (no "Dear ...", no "Dear Sir/Madam,").',
+    '- Do NOT include closing sign-offs ("Sincerely,", "Yours faithfully,") or signature blocks.',
+    '- Use first-person singular ("I", "my", "me", "mine") representing the single sender on the profile; NEVER use plural "we", "us", or "our" for the writer.',
+    `- ${paragraphRule} Target a clean fit for ${pageCount} A4 page(s).`,
+    '- Do NOT invent dates, amounts, case numbers, or facts not present in the input.',
+    recipientName ? `Recipient: ${recipientName}` : '',
+    recipientAddress ? `Recipient address: ${recipientAddress}` : '',
+    branchName ? `Sender branch: ${branchName}` : '',
+    managerName ? `Sender name: ${managerName}` : '',
+    `Subject: ${subject}`,
+    details && details.toLowerCase() !== subject.toLowerCase() ? `Details: ${details}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+function buildPrompt(body) {
+  if (String(body?.mode || '').toLowerCase() === 'letter') {
+    return buildLetterPrompt(body);
+  }
+  return buildAnnouncementPrompt(body);
+}
+
+async function callGemini(apiKey, prompt, isLetter) {
   const errors = [];
   for (const model of GEMINI_MODELS) {
     try {
@@ -174,7 +221,7 @@ async function callGemini(apiKey, prompt) {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: { temperature: 0.4 },
+            generationConfig: { temperature: isLetter ? 0.25 : 0.4 },
           }),
         }
       );
@@ -198,12 +245,16 @@ async function callGemini(apiKey, prompt) {
   return { ok: false, error: errors.join(' | ') };
 }
 
-async function callPollinations(apiKey, prompt) {
+async function callPollinations(apiKey, prompt, isLetter) {
   const errors = [];
   const headers = {
     'Content-Type': 'application/json',
     ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
   };
+
+  const systemContent = isLetter
+    ? 'You are a senior banking correspondence officer at Awash Bank. Follow the user letter prompt literally and output clean body paragraphs only.'
+    : 'You are an executive banking communications writer for Awash Bank. Output clean plain text only without markdown fences.';
 
   for (const model of POLLINATIONS_MODELS) {
     try {
@@ -213,14 +264,10 @@ async function callPollinations(apiKey, prompt) {
         body: JSON.stringify({
           model,
           messages: [
-            {
-              role: 'system',
-              content:
-                'You are an executive banking communications writer for Awash Bank. Output clean plain text only without markdown fences.',
-            },
+            { role: 'system', content: systemContent },
             { role: 'user', content: prompt },
           ],
-          temperature: 0.4,
+          temperature: isLetter ? 0.25 : 0.4,
         }),
       });
       if (res.ok) {
@@ -284,6 +331,7 @@ export default {
           return jsonResponse({ error: 'Subject or idea is required' }, 400);
         }
 
+        const isLetter = String(body.mode || '').toLowerCase() === 'letter';
         const prompt = buildPrompt({ ...body, subject: subject || idea, note });
         const preferred = String(body.preferredProvider || 'auto').toLowerCase();
         const errors = [];
@@ -293,7 +341,7 @@ export default {
             errors.push('gemini: missing key');
             return null;
           }
-          const out = await callGemini(geminiKey, prompt);
+          const out = await callGemini(geminiKey, prompt, isLetter);
           if (out.ok) return out;
           errors.push(`gemini: ${out.error}`);
           return null;
@@ -304,7 +352,7 @@ export default {
             errors.push('pollinations: missing key');
             return null;
           }
-          const out = await callPollinations(pollinationsKey, prompt);
+          const out = await callPollinations(pollinationsKey, prompt, isLetter);
           if (out.ok) return out;
           errors.push(`pollinations: ${out.error}`);
           return null;
