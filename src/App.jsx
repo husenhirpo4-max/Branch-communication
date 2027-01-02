@@ -99,49 +99,71 @@ function loadJson(key, fallback) {
   }
 }
 
-function resolveRtgsDirection(raw) {
-  const candidates = [
-    raw?.rtgs_direction,
-    raw?.rtgsDirection,
-    raw?.rtgsSubtype,
-    raw?.direction,
-  ];
-  for (const val of candidates) {
-    const s = String(val || '').toLowerCase();
-    if (s.includes('outgoing')) return 'Outgoing';
-    if (s.includes('incoming')) return 'Incoming';
-  }
-  const body = String(raw?.body || '');
-  if (/^\s*to\s*:/im.test(body) && !/^\s*from\s*:/im.test(body)) return 'Outgoing';
-  if (/outgoing\s*rtgs/i.test(body)) return 'Outgoing';
-  return 'Incoming';
+function normalizeDirectionValue(val) {
+  const s = String(val || '').trim().toLowerCase();
+  if (s === 'outgoing' || s.startsWith('outgoing')) return 'Outgoing';
+  if (s === 'incoming' || s.startsWith('incoming')) return 'Incoming';
+  return null;
 }
 
-function normalizeRtgsPost(raw) {
+function resolveRtgsDirection(raw, fallback = null) {
+  const explicitCols = [
+    raw?.rtgs_direction,
+    raw?.rtgsDirection,
+    raw?.direction,
+  ];
+  for (const col of explicitCols) {
+    const parsed = normalizeDirectionValue(col);
+    if (parsed) return parsed;
+  }
+
+  const subtypeParsed = normalizeDirectionValue(raw?.rtgsSubtype);
+  if (subtypeParsed) return subtypeParsed;
+
+  const body = String(raw?.body || '');
+  if (/\boutgoing\s*rtgs\b/i.test(body)) return 'Outgoing';
+  if (/\bincoming\s*rtgs\b/i.test(body)) return 'Incoming';
+  if (/^\s*to\s*:/im.test(body) && !/^\s*from\s*:/im.test(body)) return 'Outgoing';
+
+  return normalizeDirectionValue(fallback) || 'Incoming';
+}
+
+function normalizeRtgsPost(raw, lockedDirectionMap = null) {
   const base = normalizePostRow(raw);
   if (!base?.id) return null;
-  if (base.type === 'Rtgs') {
+
+  const locked = lockedDirectionMap?.get(base.id) || raw?._rtgsDirectionLocked || null;
+  const resolvedType = base.type || raw?.type || 'Announcements';
+
+  if (resolvedType === 'Rtgs') {
+    const direction = locked || resolveRtgsDirection({ ...raw, ...base }, 'Incoming');
     return {
       ...base,
-      rtgsDirection: resolveRtgsDirection({ ...raw, ...base }),
+      type: 'Rtgs',
+      rtgsDirection: direction,
+      rtgs_direction: direction,
+      _rtgsDirectionLocked: direction,
     };
   }
-  return base;
+
+  return {
+    ...base,
+    type: resolvedType,
+  };
 }
 
 function buildAlertTitle(post) {
   if (post?.subject) return post.subject;
   if (post?.type === 'Rtgs') {
-    return `New ${post.rtgsDirection || 'Incoming'} RTGS${
-      post.bankName ? ` · ${post.bankName}` : ''
-    }`;
+    const dir = resolveRtgsDirection(post, 'Incoming');
+    return `New ${dir} RTGS${post.bankName ? ` · ${post.bankName}` : ''}`;
   }
   return `New ${post.type || 'branch'} posted`;
 }
 
-function mergeRemotePosts(prevPosts, remoteRows, deletedIdsSet) {
+function mergeRemotePosts(prevPosts, remoteRows, deletedIdsSet, lockedDirectionMap) {
   const normalized = (Array.isArray(remoteRows) ? remoteRows : [])
-    .map((row) => normalizeRtgsPost(row))
+    .map((row) => normalizeRtgsPost(row, lockedDirectionMap))
     .filter((p) => p?.id && !deletedIdsSet.has(p.id));
 
   const remoteMap = new Map(normalized.map((p) => [p.id, p]));
@@ -151,10 +173,15 @@ function mergeRemotePosts(prevPosts, remoteRows, deletedIdsSet) {
   for (const rp of normalized) {
     const existing = prevMap.get(rp.id);
     if (existing) {
+      const locked =
+        lockedDirectionMap.get(rp.id) ||
+        existing._rtgsDirectionLocked ||
+        (rp.type === 'Rtgs' ? rp.rtgsDirection : null);
       merged.push({
         ...existing,
         ...rp,
-        rtgsDirection: rp.type === 'Rtgs' ? rp.rtgsDirection : existing.rtgsDirection,
+        rtgsDirection: rp.type === 'Rtgs' ? locked || rp.rtgsDirection : existing.rtgsDirection,
+        _rtgsDirectionLocked: locked || existing._rtgsDirectionLocked,
         _optimistic: false,
       });
     } else {
@@ -162,7 +189,6 @@ function mergeRemotePosts(prevPosts, remoteRows, deletedIdsSet) {
     }
   }
 
-  // Keep only optimistic posts that are still in-flight and not deleted
   for (const [id, localPost] of prevMap.entries()) {
     if (
       String(id).startsWith('p-') &&
@@ -227,6 +253,7 @@ export default function App() {
 
   const seenAlertIdsRef = useRef(new Set());
   const deletedIdsRef = useRef(new Set());
+  const lockedDirectionRef = useRef(new Map());
   const realtimeChannelRef = useRef(null);
   const alertTimerRef = useRef(null);
   const isInitialPostHydrationRef = useRef(true);
@@ -277,6 +304,7 @@ export default function App() {
   const removePostEverywhere = useCallback((postId) => {
     if (!postId) return;
     deletedIdsRef.current.add(postId);
+    lockedDirectionRef.current.delete(postId);
     seenAlertIdsRef.current.delete(postId);
     setLiveAlert((prev) => (prev?.id === postId ? null : prev));
     setPosts((prev) => {
@@ -318,14 +346,28 @@ export default function App() {
   const ingestIncomingPost = useCallback(
     (rawPost, activeUsername, { allowAlert = true } = {}) => {
       if (!rawPost?.id || deletedIdsRef.current.has(rawPost.id)) return;
-      const normalizedPost = normalizeRtgsPost(rawPost);
+      const normalizedPost = normalizeRtgsPost(rawPost, lockedDirectionRef.current);
       if (!normalizedPost) return;
 
       setPosts((prev) => {
         const idx = prev.findIndex((p) => p.id === normalizedPost.id);
         if (idx >= 0) {
+          const existing = prev[idx];
+          const locked =
+            lockedDirectionRef.current.get(normalizedPost.id) ||
+            existing._rtgsDirectionLocked ||
+            (normalizedPost.type === 'Rtgs' ? normalizedPost.rtgsDirection : null);
           const updated = [...prev];
-          updated[idx] = { ...prev[idx], ...normalizedPost, _optimistic: false };
+          updated[idx] = {
+            ...existing,
+            ...normalizedPost,
+            rtgsDirection:
+              normalizedPost.type === 'Rtgs'
+                ? locked || normalizedPost.rtgsDirection
+                : existing.rtgsDirection,
+            _rtgsDirectionLocked: locked || existing._rtgsDirectionLocked,
+            _optimistic: false,
+          };
           return updated;
         }
         return [normalizedPost, ...prev];
@@ -362,10 +404,12 @@ export default function App() {
         if (!Array.isArray(remotePosts)) return;
 
         const normalizedList = remotePosts
-          .map((p) => normalizeRtgsPost(p))
+          .map((p) => normalizeRtgsPost(p, lockedDirectionRef.current))
           .filter((p) => p?.id && !deletedIdsRef.current.has(p.id));
 
-        setPosts((prev) => mergeRemotePosts(prev, normalizedList, deletedIdsRef.current));
+        setPosts((prev) =>
+          mergeRemotePosts(prev, normalizedList, deletedIdsRef.current, lockedDirectionRef.current)
+        );
 
         if (isInitialPostHydrationRef.current) {
           for (const rp of normalizedList) {
@@ -523,7 +567,9 @@ export default function App() {
           if (rp?.id) seenAlertIdsRef.current.add(rp.id);
         }
         isInitialPostHydrationRef.current = false;
-        setPosts((prev) => mergeRemotePosts(prev, remotePosts, deletedIdsRef.current));
+        setPosts((prev) =>
+          mergeRemotePosts(prev, remotePosts, deletedIdsRef.current, lockedDirectionRef.current)
+        );
       } else {
         isInitialPostHydrationRef.current = false;
       }
@@ -533,7 +579,6 @@ export default function App() {
     };
   }, []);
 
-  // Universal Supabase Realtime subscription + broadcast delete propagation for ALL users
   useEffect(() => {
     const username = currentUser?.username;
     if (!username || !supabase?.channel) return;
@@ -586,7 +631,6 @@ export default function App() {
     };
   }, [currentUser?.username, ingestIncomingPost, removePostEverywhere, syncPostsFromServer]);
 
-  // Fast fallback sync on visibility/online changes and every 5s while visible
   useEffect(() => {
     const username = currentUser?.username;
     if (!username) return;
@@ -664,7 +708,7 @@ export default function App() {
         (p) =>
           isActive(p) &&
           p.type === 'Rtgs' &&
-          resolveRtgsDirection(p) === 'Incoming'
+          resolveRtgsDirection(p, p._rtgsDirectionLocked) === 'Incoming'
       );
     }
     if (activeTab === 'outgoing') {
@@ -672,7 +716,7 @@ export default function App() {
         (p) =>
           isActive(p) &&
           p.type === 'Rtgs' &&
-          resolveRtgsDirection(p) === 'Outgoing'
+          resolveRtgsDirection(p, p._rtgsDirectionLocked) === 'Outgoing'
       );
     }
     return [];
@@ -919,11 +963,14 @@ export default function App() {
       effectiveType === 'Announcements' ? announcementSubject.trim() : '';
 
     if (effectiveType === 'Rtgs') {
-      rtgsDirection = rtgsSubtype === 'Outgoing Rtgs' ? 'Outgoing' : 'Incoming';
+      rtgsDirection =
+        String(rtgsSubtype || '').toLowerCase().includes('outgoing')
+          ? 'Outgoing'
+          : 'Incoming';
       bankName = selectedBank;
       amountValue = String(rtgsAmount ?? '').trim();
       finalBody = buildRtgsPostText({
-        direction: rtgsSubtype,
+        direction: rtgsDirection === 'Outgoing' ? 'Outgoing Rtgs' : 'Incoming Rtgs',
         bankName: selectedBank,
         amount: amountValue,
         userProfile: currentUser,
@@ -967,7 +1014,13 @@ export default function App() {
       type: effectiveType,
       subject: cleanSubject,
       rtgsDirection,
-      rtgsSubtype,
+      rtgs_direction: rtgsDirection,
+      rtgsSubtype:
+        effectiveType === 'Rtgs'
+          ? rtgsDirection === 'Outgoing'
+            ? 'Outgoing Rtgs'
+            : 'Incoming Rtgs'
+          : null,
       bankName,
       amount: amountValue,
       author: currentUser.username,
@@ -978,12 +1031,16 @@ export default function App() {
       replies: [],
       viewers: [currentUser.username],
       _optimistic: true,
+      _rtgsDirectionLocked: effectiveType === 'Rtgs' ? rtgsDirection : null,
     };
 
     setIsPublishing(true);
     setSyncNotice('');
     setGenerateError('');
     seenAlertIdsRef.current.add(tempId);
+    if (effectiveType === 'Rtgs' && rtgsDirection) {
+      lockedDirectionRef.current.set(tempId, rtgsDirection);
+    }
     setPosts((prev) => [newPost, ...prev]);
 
     try {
@@ -993,21 +1050,31 @@ export default function App() {
         const errMsg = insertResult?.error?.message || 'Supabase insert failed';
         console.error('bf_posts insert failed:', insertResult?.error || insertResult);
         seenAlertIdsRef.current.delete(tempId);
+        lockedDirectionRef.current.delete(tempId);
         setPosts((prev) => prev.filter((p) => p.id !== tempId));
         setSyncNotice(`Could not publish to Supabase: ${errMsg}`);
         addLog('PUBLISH_SYNC_ERR', `${tempId}: ${errMsg}`);
         return;
       }
 
-      const normalizedSaved = insertResult?.data?.id
-        ? normalizeRtgsPost(insertResult.data)
+      const rawSaved = insertResult?.data?.id ? insertResult.data : null;
+      const savedId = rawSaved?.id || tempId;
+      if (effectiveType === 'Rtgs' && rtgsDirection) {
+        lockedDirectionRef.current.set(savedId, rtgsDirection);
+      }
+
+      const normalizedSaved = rawSaved
+        ? normalizeRtgsPost(rawSaved, lockedDirectionRef.current)
         : null;
 
-      const savedPost = normalizedSaved
+      let savedPost = normalizedSaved
         ? {
             ...normalizedSaved,
             rtgsDirection:
               effectiveType === 'Rtgs' ? rtgsDirection : normalizedSaved.rtgsDirection,
+            rtgs_direction:
+              effectiveType === 'Rtgs' ? rtgsDirection : normalizedSaved.rtgs_direction,
+            _rtgsDirectionLocked: effectiveType === 'Rtgs' ? rtgsDirection : null,
             _optimistic: false,
             viewers: Array.from(
               new Set([
@@ -1017,6 +1084,16 @@ export default function App() {
             ),
           }
         : { ...newPost, _optimistic: false };
+
+      // Self-heal if Supabase stored Incoming on an Outgoing RTGS insert
+      if (
+        effectiveType === 'Rtgs' &&
+        rtgsDirection === 'Outgoing' &&
+        rawSaved?.id &&
+        resolveRtgsDirection(rawSaved) !== 'Outgoing'
+      ) {
+        updatePostInSupabase(savedPost);
+      }
 
       seenAlertIdsRef.current.add(tempId);
       seenAlertIdsRef.current.add(savedPost.id);
@@ -1044,6 +1121,7 @@ export default function App() {
       const errMsg = err?.message || 'Unexpected error while publishing';
       console.error('handlePublish threw:', err);
       seenAlertIdsRef.current.delete(tempId);
+      lockedDirectionRef.current.delete(tempId);
       setPosts((prev) => prev.filter((p) => p.id !== tempId));
       setSyncNotice(`Could not publish to Supabase: ${errMsg}`);
       addLog('PUBLISH_SYNC_ERR', `${tempId}: ${errMsg}`);
@@ -1534,10 +1612,10 @@ export default function App() {
 
   const activePosts = posts.filter((p) => !isPostExpired(p));
   const incomingActive = activePosts.filter(
-    (p) => p.type === 'Rtgs' && resolveRtgsDirection(p) === 'Incoming'
+    (p) => p.type === 'Rtgs' && resolveRtgsDirection(p, p._rtgsDirectionLocked) === 'Incoming'
   );
   const outgoingActive = activePosts.filter(
-    (p) => p.type === 'Rtgs' && resolveRtgsDirection(p) === 'Outgoing'
+    (p) => p.type === 'Rtgs' && resolveRtgsDirection(p, p._rtgsDirectionLocked) === 'Outgoing'
   );
   const feedActive = activePosts.filter(
     (p) => p.type === 'Announcements' || p.type === 'Others'
