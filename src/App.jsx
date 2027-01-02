@@ -217,7 +217,12 @@ export default function App() {
     });
 
     if (playSound && soundEnabledRef.current) {
-      playPostAlertSound();
+      Promise.resolve()
+        .then(() => unlockAlertSound())
+        .then(() => playPostAlertSound())
+        .catch((err) => {
+          console.warn('Post alert sound failed:', err);
+        });
     }
 
     if (alertTimerRef.current) clearTimeout(alertTimerRef.current);
@@ -463,7 +468,10 @@ export default function App() {
     };
 
     const onVisibility = () => {
-      if (document.visibilityState === 'visible') syncPosts();
+      if (document.visibilityState === 'visible') {
+        unlockAlertSound();
+        syncPosts();
+      }
     };
 
     syncPosts();
