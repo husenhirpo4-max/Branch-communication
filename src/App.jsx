@@ -761,26 +761,31 @@ export default function App() {
   const handlePublish = async (e) => {
     e.preventDefault();
     if (!currentUser || isPublishing || isGenerating) return;
+
     const effectiveType = isSuperAdmin ? postType : 'Rtgs';
     if (effectiveType === 'Letters') return;
 
     let finalBody = postBody.trim();
     let rtgsDirection = null;
     let bankName = null;
+    let amountValue = '';
     const cleanSubject =
       effectiveType === 'Announcements' ? announcementSubject.trim() : '';
 
     if (effectiveType === 'Rtgs') {
       rtgsDirection = rtgsSubtype === 'Outgoing Rtgs' ? 'Outgoing' : 'Incoming';
       bankName = selectedBank;
+      amountValue = String(rtgsAmount ?? '').trim();
       finalBody = buildRtgsPostText({
         direction: rtgsSubtype,
         bankName: selectedBank,
-        amount: rtgsAmount,
+        amount: amountValue,
         userProfile: currentUser,
       });
     } else if (effectiveType === 'Announcements' && !finalBody && cleanSubject) {
       setIsPublishing(true);
+      setSyncNotice('');
+      setGenerateError('');
       try {
         finalBody =
           (await formatAnnouncementMessage('', {
@@ -788,12 +793,19 @@ export default function App() {
             branchName: currentUser?.branch || 'Arsi Negele',
             managerName: currentUser?.fullName || currentUser?.username || '',
           })) || '';
-      } finally {
+      } catch (err) {
+        console.error('Announcement generation failed:', err);
+        setGenerateError('Could not generate announcement. Please try again.');
         setIsPublishing(false);
+        return;
       }
     }
 
-    if (!finalBody) return;
+    if (!finalBody) {
+      setIsPublishing(false);
+      setGenerateError('Please enter a subject or post content before publishing.');
+      return;
+    }
 
     const createdAt = Date.now();
     const expiresAt =
@@ -803,13 +815,14 @@ export default function App() {
           : null
         : createdAt + 7 * 24 * 3600 * 1000;
 
+    const tempId = `p-${createdAt}-${Math.random().toString(36).slice(2, 6)}`;
     const newPost = {
-      id: `p-${createdAt}`,
+      id: tempId,
       type: effectiveType,
       subject: cleanSubject,
       rtgsDirection,
       bankName,
-      amount: effectiveType === 'Rtgs' ? rtgsAmount : '',
+      amount: amountValue,
       author: currentUser.username,
       body: finalBody,
       createdAt,
@@ -821,27 +834,42 @@ export default function App() {
 
     setIsPublishing(true);
     setSyncNotice('');
-    seenAlertIdsRef.current.add(newPost.id);
+    setGenerateError('');
+    seenAlertIdsRef.current.add(tempId);
     setPosts((prev) => [newPost, ...prev]);
 
     try {
       const insertResult = await insertPostToSupabase(newPost);
 
-      if (insertResult?.data?.id) {
-        const savedPost = normalizePostRow(insertResult.data);
-        seenAlertIdsRef.current.add(savedPost.id);
-        setPosts((prev) =>
-          prev.map((p) => (p.id === newPost.id ? savedPost : p))
-        );
-      }
-
       if (insertResult?.error || insertResult?.synced === false) {
         const errMsg = insertResult?.error?.message || 'Supabase insert failed';
         console.error('bf_posts insert failed:', insertResult?.error || insertResult);
-        setSyncNotice(`Published locally, but Supabase sync failed: ${errMsg}`);
-        addLog('PUBLISH_SYNC_ERR', `${newPost.id}: ${errMsg}`);
+        seenAlertIdsRef.current.delete(tempId);
+        setPosts((prev) => prev.filter((p) => p.id !== tempId));
+        setSyncNotice(`Could not publish to Supabase: ${errMsg}`);
+        addLog('PUBLISH_SYNC_ERR', `${tempId}: ${errMsg}`);
         return;
       }
+
+      const savedPost = insertResult?.data?.id
+        ? {
+            ...normalizePostRow(insertResult.data),
+            viewers: Array.from(
+              new Set([
+                ...(normalizePostRow(insertResult.data).viewers || []),
+                currentUser.username,
+              ])
+            ),
+          }
+        : newPost;
+
+      seenAlertIdsRef.current.add(tempId);
+      seenAlertIdsRef.current.add(savedPost.id);
+
+      setPosts((prev) => {
+        const filtered = prev.filter((p) => p.id !== tempId && p.id !== savedPost.id);
+        return [savedPost, ...filtered];
+      });
 
       addLog(
         'PUBLISH_POST',
@@ -849,23 +877,19 @@ export default function App() {
       );
       setPostBody('');
       setAnnouncementSubject('');
-      setGenerateError('');
-
-      // Pull fresh server state so ordering/columns match Supabase immediately
-      const remotePosts = await loadPostsFromSupabase();
-      if (Array.isArray(remotePosts) && remotePosts.length) {
-        const normalizedRemote = remotePosts.map((p) => normalizePostRow(p));
-        for (const rp of normalizedRemote) {
-          if (rp?.id) seenAlertIdsRef.current.add(rp.id);
-        }
-        setPosts(normalizedRemote);
-      }
 
       if (effectiveType === 'Rtgs') {
         setActiveTab(rtgsDirection === 'Outgoing' ? 'outgoing' : 'incoming');
       } else {
         setActiveTab('feed');
       }
+    } catch (err) {
+      const errMsg = err?.message || 'Unexpected error while publishing';
+      console.error('handlePublish threw:', err);
+      seenAlertIdsRef.current.delete(tempId);
+      setPosts((prev) => prev.filter((p) => p.id !== tempId));
+      setSyncNotice(`Could not publish to Supabase: ${errMsg}`);
+      addLog('PUBLISH_SYNC_ERR', `${tempId}: ${errMsg}`);
     } finally {
       setIsPublishing(false);
     }
