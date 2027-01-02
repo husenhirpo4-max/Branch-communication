@@ -81,13 +81,13 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
   const cleanBody = useMemo(() => sanitizeLetterBody(generatedText), [generatedText]);
 
   const fallbackSubject = useMemo(() => {
-    if (letterSubject) return letterSubject;
+    if (letterSubject.trim()) return letterSubject.trim();
     if (!subject.trim() && !cleanBody) return '';
     return resolveLetterSubject(subject, cleanBody, language);
   }, [letterSubject, subject, cleanBody, language]);
 
   const finalSubject = useMemo(() => {
-    if (!cleanBody && !subject.trim() && !letterSubject) return '';
+    if (!cleanBody && !subject.trim() && !letterSubject.trim()) return '';
     return deriveLetterSubject({
       body: cleanBody,
       fallbackSubject,
@@ -99,6 +99,14 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
     () => `${buildPdfBaseName(finalSubject || subject, refNo)}.pdf`,
     [finalSubject, subject, refNo]
   );
+
+  function getExportSubject() {
+    return deriveLetterSubject({
+      body: cleanBody,
+      fallbackSubject: finalSubject || subject,
+      branchName: senderBranch,
+    });
+  }
 
   async function handleGenerate() {
     if (!subject.trim()) {
@@ -129,7 +137,6 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
         onGenerateAi
       );
 
-      // Support both plain string responses and { body, subject } from App.jsx
       const rawText =
         aiResult && typeof aiResult === 'object' ? aiResult.body || '' : aiResult || '';
       const aiSubject =
@@ -163,6 +170,13 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
     setHistory((h) => h.slice(0, -1));
     setRedoStack((r) => [...r, generatedText]);
     setGeneratedText(prev);
+    setLetterSubject(
+      deriveLetterSubject({
+        body: sanitizeLetterBody(prev),
+        fallbackSubject: subject,
+        branchName: senderBranch,
+      })
+    );
   }
 
   function handleRedo() {
@@ -171,6 +185,13 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
     setRedoStack((r) => r.slice(0, -1));
     setHistory((h) => [...h, generatedText]);
     setGeneratedText(next);
+    setLetterSubject(
+      deriveLetterSubject({
+        body: sanitizeLetterBody(next),
+        fallbackSubject: subject,
+        branchName: senderBranch,
+      })
+    );
   }
 
   async function handleCopy() {
@@ -181,11 +202,7 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
 
   function handleDownloadPdf() {
     const previousTitle = document.title;
-    const syncedSubject = deriveLetterSubject({
-      body: cleanBody,
-      fallbackSubject: finalSubject || subject,
-      branchName: senderBranch,
-    });
+    const syncedSubject = getExportSubject();
     const baseName = buildPdfBaseName(syncedSubject || subject, refNo);
     document.title = baseName;
 
@@ -206,11 +223,7 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
 
   async function handleDownloadPng() {
     try {
-      const syncedSubject = deriveLetterSubject({
-        body: cleanBody,
-        fallbackSubject: finalSubject || subject,
-        branchName: senderBranch,
-      });
+      const syncedSubject = getExportSubject();
       await exportLetterToA4Png({
         refNo,
         dateStr,
@@ -238,11 +251,7 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
 
   async function handleCameraSaveA4() {
     try {
-      const syncedSubject = deriveLetterSubject({
-        body: cleanBody,
-        fallbackSubject: finalSubject || subject,
-        branchName: senderBranch,
-      });
+      const syncedSubject = getExportSubject();
       const mode = await shareOrSaveA4ToGallery({
         refNo,
         dateStr,
@@ -271,11 +280,7 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
 
   async function handleDownloadWord() {
     try {
-      const syncedSubject = deriveLetterSubject({
-        body: cleanBody,
-        fallbackSubject: finalSubject || subject,
-        branchName: senderBranch,
-      });
+      const syncedSubject = getExportSubject();
       await exportLetterToWord({
         title: `${docType} - ${syncedSubject || refNo}`,
         refNo,
