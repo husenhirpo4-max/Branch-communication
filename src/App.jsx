@@ -99,29 +99,50 @@ function loadJson(key, fallback) {
   }
 }
 
+function resolveRtgsDirection(raw) {
+  const candidates = [
+    raw?.rtgs_direction,
+    raw?.rtgsDirection,
+    raw?.rtgsSubtype,
+    raw?.direction,
+  ];
+  for (const val of candidates) {
+    const s = String(val || '').toLowerCase();
+    if (s.includes('outgoing')) return 'Outgoing';
+    if (s.includes('incoming')) return 'Incoming';
+  }
+  const body = String(raw?.body || '');
+  if (/^\s*to\s*:/im.test(body) && !/^\s*from\s*:/im.test(body)) return 'Outgoing';
+  if (/outgoing\s*rtgs/i.test(body)) return 'Outgoing';
+  return 'Incoming';
+}
+
+function normalizeRtgsPost(raw) {
+  const base = normalizePostRow(raw);
+  if (!base?.id) return null;
+  if (base.type === 'Rtgs') {
+    return {
+      ...base,
+      rtgsDirection: resolveRtgsDirection({ ...raw, ...base }),
+    };
+  }
+  return base;
+}
+
 function buildAlertTitle(post) {
   if (post?.subject) return post.subject;
   if (post?.type === 'Rtgs') {
-    return `New ${post.rtgsDirection || ''} RTGS${
+    return `New ${post.rtgsDirection || 'Incoming'} RTGS${
       post.bankName ? ` · ${post.bankName}` : ''
     }`;
   }
   return `New ${post.type || 'branch'} posted`;
 }
 
-function reconcilePostDirection(existing, incoming) {
-  if (incoming?.type !== 'Rtgs') return incoming?.rtgsDirection;
-  const locked = existing?._lockedDirection;
-  if (locked && incoming.rtgsDirection && incoming.rtgsDirection !== locked) {
-    return locked;
-  }
-  return incoming.rtgsDirection || locked || 'Incoming';
-}
-
-function mergeRemotePosts(prevPosts, remoteRows) {
+function mergeRemotePosts(prevPosts, remoteRows, deletedIdsSet) {
   const normalized = (Array.isArray(remoteRows) ? remoteRows : [])
-    .map((row) => normalizePostRow(row))
-    .filter((p) => p?.id);
+    .map((row) => normalizeRtgsPost(row))
+    .filter((p) => p?.id && !deletedIdsSet.has(p.id));
 
   const remoteMap = new Map(normalized.map((p) => [p.id, p]));
   const prevMap = new Map((Array.isArray(prevPosts) ? prevPosts : []).map((p) => [p.id, p]));
@@ -133,7 +154,7 @@ function mergeRemotePosts(prevPosts, remoteRows) {
       merged.push({
         ...existing,
         ...rp,
-        rtgsDirection: reconcilePostDirection(existing, rp),
+        rtgsDirection: rp.type === 'Rtgs' ? rp.rtgsDirection : existing.rtgsDirection,
         _optimistic: false,
       });
     } else {
@@ -141,9 +162,14 @@ function mergeRemotePosts(prevPosts, remoteRows) {
     }
   }
 
-  // Keep only optimistic posts that are still in-flight and not yet in Supabase
+  // Keep only optimistic posts that are still in-flight and not deleted
   for (const [id, localPost] of prevMap.entries()) {
-    if (String(id).startsWith('p-') && !remoteMap.has(id) && localPost?._optimistic) {
+    if (
+      String(id).startsWith('p-') &&
+      !remoteMap.has(id) &&
+      !deletedIdsSet.has(id) &&
+      localPost?._optimistic
+    ) {
       merged.push(localPost);
     }
   }
@@ -174,7 +200,9 @@ export default function App() {
     }
     return Array.from(map.values());
   });
-  const [posts, setPosts] = useState(() => loadJson(STORAGE_POSTS, DEFAULT_POSTS));
+  const [posts, setPosts] = useState(() =>
+    loadJson(STORAGE_POSTS, DEFAULT_POSTS).map((p) => normalizeRtgsPost(p) || p)
+  );
   const [commitmentSubmissions, setCommitmentSubmissions] = useState(() =>
     loadJson(STORAGE_COMMITMENTS, [])
   );
@@ -198,6 +226,8 @@ export default function App() {
   }, [soundAlertsEnabled]);
 
   const seenAlertIdsRef = useRef(new Set());
+  const deletedIdsRef = useRef(new Set());
+  const realtimeChannelRef = useRef(null);
   const alertTimerRef = useRef(null);
   const isInitialPostHydrationRef = useRef(true);
   const syncInFlightRef = useRef(false);
@@ -244,8 +274,24 @@ export default function App() {
   const [profileBranch, setProfileBranch] = useState('Arsi Negele');
   const [profileSavedMsg, setProfileSavedMsg] = useState('');
 
+  const removePostEverywhere = useCallback((postId) => {
+    if (!postId) return;
+    deletedIdsRef.current.add(postId);
+    seenAlertIdsRef.current.delete(postId);
+    setLiveAlert((prev) => (prev?.id === postId ? null : prev));
+    setPosts((prev) => {
+      const next = prev.filter((p) => p.id !== postId);
+      try {
+        localStorage.setItem(STORAGE_POSTS, JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
   const triggerPostAlert = useCallback(({ id, title, author, playSound = true }) => {
-    if (!id || seenAlertIdsRef.current.has(id)) return;
+    if (!id || seenAlertIdsRef.current.has(id) || deletedIdsRef.current.has(id)) return;
     seenAlertIdsRef.current.add(id);
 
     setLiveAlert({
@@ -271,20 +317,15 @@ export default function App() {
 
   const ingestIncomingPost = useCallback(
     (rawPost, activeUsername, { allowAlert = true } = {}) => {
-      if (!rawPost?.id) return;
-      const normalizedPost = normalizePostRow(rawPost);
+      if (!rawPost?.id || deletedIdsRef.current.has(rawPost.id)) return;
+      const normalizedPost = normalizeRtgsPost(rawPost);
+      if (!normalizedPost) return;
 
       setPosts((prev) => {
         const idx = prev.findIndex((p) => p.id === normalizedPost.id);
         if (idx >= 0) {
-          const existing = prev[idx];
           const updated = [...prev];
-          updated[idx] = {
-            ...existing,
-            ...normalizedPost,
-            rtgsDirection: reconcilePostDirection(existing, normalizedPost),
-            _optimistic: false,
-          };
+          updated[idx] = { ...prev[idx], ...normalizedPost, _optimistic: false };
           return updated;
         }
         return [normalizedPost, ...prev];
@@ -320,8 +361,11 @@ export default function App() {
         const remotePosts = await loadPostsFromSupabase();
         if (!Array.isArray(remotePosts)) return;
 
-        const normalizedList = remotePosts.map((p) => normalizePostRow(p));
-        setPosts((prev) => mergeRemotePosts(prev, normalizedList));
+        const normalizedList = remotePosts
+          .map((p) => normalizeRtgsPost(p))
+          .filter((p) => p?.id && !deletedIdsRef.current.has(p.id));
+
+        setPosts((prev) => mergeRemotePosts(prev, normalizedList, deletedIdsRef.current));
 
         if (isInitialPostHydrationRef.current) {
           for (const rp of normalizedList) {
@@ -479,7 +523,7 @@ export default function App() {
           if (rp?.id) seenAlertIdsRef.current.add(rp.id);
         }
         isInitialPostHydrationRef.current = false;
-        setPosts((prev) => mergeRemotePosts(prev, remotePosts));
+        setPosts((prev) => mergeRemotePosts(prev, remotePosts, deletedIdsRef.current));
       } else {
         isInitialPostHydrationRef.current = false;
       }
@@ -489,12 +533,12 @@ export default function App() {
     };
   }, []);
 
-  // Universal Supabase Realtime subscription for ALL users' INSERT, UPDATE, and DELETE on bf_posts
+  // Universal Supabase Realtime subscription + broadcast delete propagation for ALL users
   useEffect(() => {
     const username = currentUser?.username;
     if (!username || !supabase?.channel) return;
 
-    const channelName = `branch-posts-live-${String(username).toLowerCase()}`;
+    const channelName = 'branch-posts-live-shared';
     const channel = supabase
       .channel(channelName)
       .on(
@@ -517,21 +561,30 @@ export default function App() {
         (payload) => {
           const deletedId = payload.old?.id;
           if (!deletedId) return;
-          seenAlertIdsRef.current.delete(deletedId);
-          setPosts((prev) => prev.filter((p) => p.id !== deletedId));
+          removePostEverywhere(deletedId);
         }
       )
+      .on('broadcast', { event: 'post-deleted' }, (payload) => {
+        const deletedId = payload?.payload?.id;
+        if (!deletedId) return;
+        removePostEverywhere(deletedId);
+      })
       .subscribe((status, err) => {
         if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-          console.warn('branch-posts-live status:', status, err || '');
+          console.warn('branch-posts-live-shared status:', status, err || '');
           syncPostsFromServer(username);
         }
       });
 
+    realtimeChannelRef.current = channel;
+
     return () => {
+      if (realtimeChannelRef.current === channel) {
+        realtimeChannelRef.current = null;
+      }
       supabase.removeChannel(channel);
     };
-  }, [currentUser?.username, ingestIncomingPost, syncPostsFromServer]);
+  }, [currentUser?.username, ingestIncomingPost, removePostEverywhere, syncPostsFromServer]);
 
   // Fast fallback sync on visibility/online changes and every 5s while visible
   useEffect(() => {
@@ -608,12 +661,18 @@ export default function App() {
     }
     if (activeTab === 'incoming') {
       return posts.filter(
-        (p) => isActive(p) && p.type === 'Rtgs' && p.rtgsDirection === 'Incoming'
+        (p) =>
+          isActive(p) &&
+          p.type === 'Rtgs' &&
+          resolveRtgsDirection(p) === 'Incoming'
       );
     }
     if (activeTab === 'outgoing') {
       return posts.filter(
-        (p) => isActive(p) && p.type === 'Rtgs' && p.rtgsDirection === 'Outgoing'
+        (p) =>
+          isActive(p) &&
+          p.type === 'Rtgs' &&
+          resolveRtgsDirection(p) === 'Outgoing'
       );
     }
     return [];
@@ -919,7 +978,6 @@ export default function App() {
       replies: [],
       viewers: [currentUser.username],
       _optimistic: true,
-      _lockedDirection: effectiveType === 'Rtgs' ? rtgsDirection : null,
     };
 
     setIsPublishing(true);
@@ -942,19 +1000,14 @@ export default function App() {
       }
 
       const normalizedSaved = insertResult?.data?.id
-        ? normalizePostRow(insertResult.data)
+        ? normalizeRtgsPost(insertResult.data)
         : null;
 
       const savedPost = normalizedSaved
         ? {
             ...normalizedSaved,
             rtgsDirection:
-              effectiveType === 'Rtgs' && rtgsDirection
-                ? normalizedSaved.rtgsDirection === rtgsDirection
-                  ? normalizedSaved.rtgsDirection
-                  : rtgsDirection
-                : normalizedSaved.rtgsDirection,
-            _lockedDirection: effectiveType === 'Rtgs' ? rtgsDirection : null,
+              effectiveType === 'Rtgs' ? rtgsDirection : normalizedSaved.rtgsDirection,
             _optimistic: false,
             viewers: Array.from(
               new Set([
@@ -1113,17 +1166,31 @@ export default function App() {
     addLog('AMEND_POST', `Post ${postId}`);
   };
 
-  const handleDeletePost = (postId) => {
-    if (!isSuperAdmin) return;
-    seenAlertIdsRef.current.delete(postId);
-    setPosts((prev) => prev.filter((p) => p.id !== postId));
-    if (dashEditingPostId === postId) {
-      setDashEditingPostId(null);
-      setDashEditBody('');
-    }
-    deletePostFromSupabase(postId);
-    addLog('DELETE_POST', `Post ${postId}`);
-  };
+  const handleDeletePost = useCallback(
+    async (postId) => {
+      if (!isSuperAdmin || !postId) return;
+      removePostEverywhere(postId);
+      if (dashEditingPostId === postId) {
+        setDashEditingPostId(null);
+        setDashEditBody('');
+      }
+      if (realtimeChannelRef.current) {
+        realtimeChannelRef.current.send({
+          type: 'broadcast',
+          event: 'post-deleted',
+          payload: { id: postId },
+        });
+      }
+      const res = await deletePostFromSupabase(postId);
+      if (res?.error || res?.synced === false) {
+        setSyncNotice(
+          `Deleted locally, but Supabase delete failed: ${res?.error?.message || 'check RLS'}`
+        );
+      }
+      addLog('DELETE_POST', `Post ${postId}`);
+    },
+    [isSuperAdmin, removePostEverywhere, dashEditingPostId]
+  );
 
   const handleEditReply = (postId, replyId, text) => {
     if (!isSuperAdmin) return;
@@ -1467,10 +1534,10 @@ export default function App() {
 
   const activePosts = posts.filter((p) => !isPostExpired(p));
   const incomingActive = activePosts.filter(
-    (p) => p.type === 'Rtgs' && p.rtgsDirection === 'Incoming'
+    (p) => p.type === 'Rtgs' && resolveRtgsDirection(p) === 'Incoming'
   );
   const outgoingActive = activePosts.filter(
-    (p) => p.type === 'Rtgs' && p.rtgsDirection === 'Outgoing'
+    (p) => p.type === 'Rtgs' && resolveRtgsDirection(p) === 'Outgoing'
   );
   const feedActive = activePosts.filter(
     (p) => p.type === 'Announcements' || p.type === 'Others'
