@@ -28,7 +28,7 @@ export function resolveSenderProfile(user = {}) {
     user.fullName || user.name || user.displayName || ''
   ).trim();
 
-  // Prefer explicit position/title fields; if clearTitleFlag is set, never fall back
+  // Prefer explicit position/title fields; if clearTitle is set, never fall back
   const rawTitle = user.clearTitle
     ? ''
     : user.position ?? user.roleTitle ?? user.jobTitle ?? user.title ?? '';
@@ -82,13 +82,84 @@ function extractScopeLabel(combined = '') {
   return '';
 }
 
-export function deriveConceptualSubject(rawSubject = '', bodyText = '', language = 'English') {
-  const combined = `${rawSubject || ''} ${bodyText || ''}`.replace(/\s+/g, ' ').trim();
-  if (!combined) return '';
+function extractLeaveDuration(text = '') {
+  const wordNumMap = {
+    one: '1',
+    two: '2',
+    three: '3',
+    four: '4',
+    five: '5',
+    six: '6',
+    seven: '7',
+    eight: '8',
+    nine: '9',
+    ten: '10',
+    fifteen: '15',
+    twenty: '20',
+    thirty: '30',
+  };
 
-  const lower = combined.toLowerCase();
+  const parenMatch = text.match(/\b([a-z]+)\s*\((\d+)\)\s*days?\b/i);
+  if (parenMatch) {
+    const n = parenMatch[2];
+    const words = parenMatch[1].charAt(0).toUpperCase() + parenMatch[1].slice(1).toLowerCase();
+    return `${words} (${n}) Days'`;
+  }
+
+  const numMatch = text.match(/\b(\d+)\s*(?:-\s*)?days?\b/i);
+  if (numMatch) return `${numMatch[1]}-Day`;
+
+  const wordMatch = text.match(
+    /\b(one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty)\s+days?\b/i
+  );
+  if (wordMatch) {
+    const key = wordMatch[1].toLowerCase();
+    return `${wordMatch[1].charAt(0).toUpperCase() + key.slice(1)} (${wordNumMap[key]}) Days'`;
+  }
+
+  return '';
+}
+
+export function deriveConceptualSubject(rawSubject = '', bodyText = '', language = 'English') {
+  const promptText = String(rawSubject || '').replace(/\s+/g, ' ').trim();
+  const bodyClean = String(bodyText || '').replace(/\s+/g, ' ').trim();
+  const primary = promptText || bodyClean;
+  if (!primary) return '';
+
+  const combined = `${promptText} ${bodyClean}`.trim();
+  const lowerPrimary = primary.toLowerCase();
+  const lowerCombined = combined.toLowerCase();
   const scope = extractScopeLabel(combined);
   const withScope = (base) => (scope ? `${base} — ${scope}` : base);
+
+  const isLeave = /\b(leave|vacation|time off|ፈቃድ|boqonnaa)\b/i.test(lowerCombined);
+  const isRequest = /\b(request|approval|approve|grant|permission|apply)\b/i.test(lowerCombined);
+  const hasHandover = /\b(handover|continuity|delegate|acting|cover)\b/i.test(lowerCombined);
+  const duration = extractLeaveDuration(combined);
+
+  if (language === 'Amharic') {
+    if (isLeave) {
+      const durPrefix = duration ? `የ${duration.replace(/\s*\(.*?\)\s*Days'/, '')} ቀን ` : '';
+      return isRequest
+        ? `${durPrefix}የፈቃድ ጥያቄ እና የስራ ርክክብ`
+        : `${durPrefix}የፈቃድ ማሳወቂያ እና የስራ ርክክብ`;
+    }
+  }
+
+  if (language === 'Afaan Oromo') {
+    if (isLeave) {
+      return isRequest
+        ? 'Gaaffii Hayyama Boqonnaa fi Dabarsa Hojii'
+        : 'Beeksisa Boqonnaa fi Dabarsa Hojii';
+    }
+  }
+
+  if (isLeave) {
+    const core = isRequest
+      ? `Request for ${duration || 'Leave'} Approval`
+      : `Notice of ${duration || 'Temporary'} Leave`;
+    return withScope(hasHandover ? `${core} & Handover Arrangements` : core);
+  }
 
   const delegateMatch = combined.match(
     /\b(?:delegate|delegating|acting\s+for)\s+((?:ato|w\/ro|wozero|obbo|aadde|dr\.?|mr\.?|ms\.?)\s+[a-z]+(?:\s+[a-z]+){0,2})/i
@@ -101,41 +172,41 @@ export function deriveConceptualSubject(rawSubject = '', bodyText = '', language
     : '';
 
   if (language === 'Amharic') {
-    if (lower.includes('delegate') || lower.includes('ውክልና') || lower.includes('ተወካይ')) {
+    if (lowerCombined.includes('delegate') || lowerCombined.includes('ውክልና') || lowerCombined.includes('ተወካይ')) {
       return delegateName ? `የጊዜያዊ ውክልና ማሳወቂያ (${delegateName})` : 'የጊዜያዊ ውክልና ማሳወቂያ';
     }
-    if (lower.includes('discrepanc') || lower.includes('justification') || lower.includes('audit')) {
+    if (lowerCombined.includes('discrepanc') || lowerCombined.includes('justification') || lowerCombined.includes('audit')) {
       return 'የልዩነት ማብራሪያ እና የማስተካከያ እርምጃ ሪፖርት';
     }
-    if (lower.includes('leave') || lower.includes('absence') || lower.includes('ፈቃድ')) {
+    if (lowerCombined.includes('leave') || lowerCombined.includes('absence') || lowerCombined.includes('ፈቃድ')) {
       return 'ከቢሮ ለጊዜው ስለመውጣት ማሳወቂያ';
     }
-    if (lower.includes('loan') || lower.includes('mortgage') || lower.includes('ብድር')) {
+    if (lowerCombined.includes('loan') || lowerCombined.includes('mortgage') || lowerCombined.includes('ብድር')) {
       return 'የብድር ጥያቄ እና ክትትል';
     }
-    if (lower.includes('security') || lower.includes('ደህንነት')) {
+    if (lowerCombined.includes('security') || lowerCombined.includes('ደህንነት')) {
       return 'የአካባቢ ደህንነት ሁኔታ ማሳወቂያ';
     }
   }
 
   if (language === 'Afaan Oromo') {
-    if (lower.includes('delegate') || lower.includes('bakka bu')) {
+    if (lowerCombined.includes('delegate') || lowerCombined.includes('bakka bu')) {
       return delegateName
         ? `Beeksisa Bakka Bu'ummaa Yeroo (${delegateName})`
-        : 'Beeksisa Bakka Bu\'ummaa Yeroo';
+        : "Beeksisa Bakka Bu'ummaa Yeroo";
     }
-    if (lower.includes('discrepanc') || lower.includes('justification') || lower.includes('audit')) {
+    if (lowerCombined.includes('discrepanc') || lowerCombined.includes('justification') || lowerCombined.includes('audit')) {
       return 'Ibsa Garaagarummaa fi Karoora Sirreeffamaa';
     }
-    if (lower.includes('loan') || lower.includes('mortgage') || lower.includes('liqii')) {
+    if (lowerCombined.includes('loan') || lowerCombined.includes('mortgage') || lowerCombined.includes('liqii')) {
       return 'Gaaffii fi Hordoffii Liqii';
     }
-    if (lower.includes('security') || lower.includes('nageenya')) {
+    if (lowerCombined.includes('security') || lowerCombined.includes('nageenya')) {
       return 'Haala Nageenya Naannoo Ilaalchisee';
     }
   }
 
-  if (lower.includes('delegate') || lower.includes('delegating') || lower.includes('acting')) {
+  if (lowerCombined.includes('delegate') || lowerCombined.includes('delegating') || lowerCombined.includes('acting')) {
     const base = delegateName
       ? `Temporary Acting Delegation Notice (${delegateName})`
       : 'Temporary Acting Delegation Notice';
@@ -143,33 +214,37 @@ export function deriveConceptualSubject(rawSubject = '', bodyText = '', language
   }
 
   if (
-    lower.includes('discrepanc') ||
-    lower.includes('justification') ||
-    (lower.includes('audit') && lower.includes('corrective'))
+    lowerCombined.includes('discrepanc') ||
+    lowerCombined.includes('justification') ||
+    (lowerCombined.includes('audit') && lowerCombined.includes('corrective'))
   ) {
     return withScope('Formal Justification & Corrective Action Plan for Discrepancies');
   }
 
-  if (lower.includes('out of office') || lower.includes('leave') || lower.includes('absence')) {
-    return withScope('Formal Notice of Temporary Absence & Continuity Plan');
+  if (lowerCombined.includes('out of office') || lowerCombined.includes('absence')) {
+    return withScope(
+      hasHandover
+        ? 'Request for Temporary Absence & Continuity Plan'
+        : 'Formal Notice of Temporary Absence'
+    );
   }
-  if (lower.includes('mortgage')) {
+  if (lowerCombined.includes('mortgage')) {
     return withScope('Mortgage Loan Follow-Up & Approval Request');
   }
-  if (lower.includes('loan') || lower.includes('credit')) {
+  if (lowerCombined.includes('loan') || lowerCombined.includes('credit')) {
     return withScope('Credit Facility Review & Action Request');
   }
-  if (lower.includes('security') || lower.includes('insecurity')) {
+  if (lowerCombined.includes('security') || lowerCombined.includes('insecurity')) {
     return withScope('Urgent Security Assessment & Mitigation Update');
   }
-  if (lower.includes('deposit') || lower.includes('mobilization')) {
+  if (lowerCombined.includes('deposit') || lowerCombined.includes('mobilization')) {
     return withScope('Deposit Mobilization Performance & Target Update');
   }
-  if (lower.includes('audit') || lower.includes('compliance')) {
+  if (lowerCombined.includes('audit') || lowerCombined.includes('compliance')) {
     return withScope('Audit Findings Response & Compliance Action Update');
   }
 
-  const stripped = (rawSubject || combined)
+  const stripped = primary
     .replace(
       /^(?:informing\s+(?:as|that)|we\s+write\s+to\s+(?:inform|request)|request\s+for|regarding|subject\s*:)\s+/i,
       ''
@@ -191,6 +266,10 @@ export function deriveConceptualSubject(rawSubject = '', bodyText = '', language
       idx === 0 || w.length > 3 ? w.charAt(0).toUpperCase() + w.slice(1) : w.toLowerCase()
     )
     .join(' ');
+
+  if (lowerPrimary.includes('request') && !headline.toLowerCase().startsWith('request')) {
+    return withScope(`Request for ${headline}`);
+  }
 
   return scope && !headline.toLowerCase().includes(scope.toLowerCase())
     ? `${headline} — ${scope}`
