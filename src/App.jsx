@@ -26,6 +26,7 @@ const STORAGE_USERS = 'bc_v32_users';
 const STORAGE_POSTS = 'bc_v32_posts';
 const STORAGE_LOGS = 'bc_v32_logs';
 const STORAGE_SESSION = 'bc_v32_session';
+const STORAGE_SESSION_TOKEN = 'bc_v32_session_token';
 const STORAGE_COMMITMENTS = 'bc_v32_commitments';
 const STORAGE_SOUND_ALERTS = 'bc_v32_sound_alerts';
 const PASSWORD_LENGTH = 4;
@@ -252,6 +253,11 @@ export default function App() {
     ])
   );
   const [currentUser, setCurrentUser] = useState(() => loadJson(STORAGE_SESSION, null));
+
+  const [pendingTakeoverUser, setPendingTakeoverUser] = useState(null);
+  const [isCheckingSession, setIsCheckingSession] = useState(false);
+  const [selectedLogIds, setSelectedLogIds] = useState(() => new Set());
+  const sessionTokenRef = useRef(loadJson(STORAGE_SESSION_TOKEN, null));
 
   const [liveAlert, setLiveAlert] = useState(null);
   const [syncNotice, setSyncNotice] = useState('');
@@ -540,6 +546,55 @@ export default function App() {
     [soundAlertsEnabled]
   );
 
+  // Single-device session enforcement via Supabase Realtime Presence + Broadcast
+  useEffect(() => {
+    const username = currentUser?.username;
+    if (!username || !supabase?.channel) return;
+
+    const cleanUser = String(username).toLowerCase();
+    const myToken = sessionTokenRef.current || `sess-${Date.now()}`;
+    sessionTokenRef.current = myToken;
+
+    const sessionChannel = supabase
+      .channel(`user-session-${cleanUser}`, {
+        config: { presence: { key: myToken } },
+      })
+      .on('broadcast', { event: 'session-takeover' }, (payload) => {
+        const incomingToken = payload?.payload?.token;
+        if (incomingToken && incomingToken !== sessionTokenRef.current) {
+          sessionTokenRef.current = null;
+          try {
+            localStorage.removeItem(STORAGE_SESSION_TOKEN);
+            localStorage.removeItem(STORAGE_SESSION);
+          } catch {
+            // ignore storage errors
+          }
+          setPendingTakeoverUser(null);
+          setCurrentUser(null);
+          setLoginError(
+            'You were signed out because this account signed in on another device.'
+          );
+        }
+      })
+      .subscribe(async (status) => {
+        if (status === 'SUBSCRIBED') {
+          try {
+            await sessionChannel.track({
+              username: cleanUser,
+              token: myToken,
+              signedInAt: Date.now(),
+            });
+          } catch {
+            // ignore presence track errors
+          }
+        }
+      });
+
+    return () => {
+      supabase.removeChannel(sessionChannel);
+    };
+  }, [currentUser?.username]);
+
   useEffect(() => {
     let active = true;
     (async () => {
@@ -757,9 +812,96 @@ export default function App() {
     ]);
   };
 
-  const handleLogin = (e) => {
+  const checkActiveDeviceSession = useCallback(async (username) => {
+    if (!supabase?.channel) return false;
+    const cleanUser = String(username || '').toLowerCase();
+    const probeKey = `probe-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const ch = supabase.channel(`user-session-${cleanUser}`, {
+      config: { presence: { key: probeKey } },
+    });
+
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (hasOther) => {
+        if (settled) return;
+        settled = true;
+        supabase.removeChannel(ch);
+        resolve(hasOther);
+      };
+
+      const timeout = setTimeout(() => finish(false), 1200);
+      ch.on('presence', { event: 'sync' }, () => {
+        const state = ch.presenceState() || {};
+        const otherKeys = Object.keys(state).filter((k) => k !== probeKey);
+        clearTimeout(timeout);
+        finish(otherKeys.length > 0);
+      }).subscribe((status) => {
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          clearTimeout(timeout);
+          finish(false);
+        }
+      });
+    });
+  }, []);
+
+  const completeSignIn = useCallback(async (targetUser, { kickOtherDevices = false } = {}) => {
+    const isAdmin =
+      targetUser.role === 'super_admin' || targetUser.username.toLowerCase() === 'hussienh';
+    const loggedInUser = isAdmin
+      ? { ...targetUser, username: 'hussienh', role: 'super_admin', mustChangePassword: false }
+      : targetUser;
+
+    const token = `sess-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+    sessionTokenRef.current = token;
+    try {
+      localStorage.setItem(STORAGE_SESSION_TOKEN, JSON.stringify(token));
+    } catch {
+      // ignore storage errors
+    }
+
+    if (kickOtherDevices && supabase?.channel) {
+      const ch = supabase.channel(`user-session-${loggedInUser.username.toLowerCase()}`);
+      await new Promise((resolve) => {
+        const fallbackTimer = setTimeout(() => {
+          supabase.removeChannel(ch);
+          resolve();
+        }, 1200);
+
+        ch.subscribe((status) => {
+          if (status === 'SUBSCRIBED') {
+            ch.send({
+              type: 'broadcast',
+              event: 'session-takeover',
+              payload: { username: loggedInUser.username, token },
+            });
+            setTimeout(() => {
+              clearTimeout(fallbackTimer);
+              supabase.removeChannel(ch);
+              resolve();
+            }, 300);
+          }
+        });
+      });
+    }
+
+    setPendingTakeoverUser(null);
+    setLoginError('');
+    setNewPassword('');
+    setConfirmPassword('');
+    setPasswordError('');
+    setSyncNotice('');
+    setCurrentUser(loggedInUser);
+
+    if (loggedInUser.mustChangePassword && !isAdmin) return;
+    setPostType(isAdmin ? 'Announcements' : 'Rtgs');
+    setActiveTab(isAdmin ? 'dash' : 'feed');
+  }, []);
+
+  const handleLogin = async (e) => {
     e.preventDefault();
+    if (isCheckingSession) return;
     unlockAlertSound();
+
     const normUser = loginUsername.trim().toLowerCase();
     const normPass = loginPassword.trim();
     const found = users.find(
@@ -773,24 +915,31 @@ export default function App() {
       return;
     }
 
-    const isAdmin =
-      found.role === 'super_admin' || found.username.toLowerCase() === 'hussienh';
-    const loggedInUser = isAdmin
-      ? { ...found, username: 'hussienh', role: 'super_admin', mustChangePassword: false }
-      : found;
-
+    setIsCheckingSession(true);
     setLoginError('');
-    setNewPassword('');
-    setConfirmPassword('');
-    setPasswordError('');
-    setSyncNotice('');
-    setCurrentUser(loggedInUser);
-
-    if (loggedInUser.mustChangePassword && !isAdmin) return;
-
-    setPostType(isAdmin ? 'Announcements' : 'Rtgs');
-    setActiveTab(isAdmin ? 'dash' : 'feed');
+    try {
+      const activeOnOtherDevice = await checkActiveDeviceSession(found.username);
+      if (activeOnOtherDevice) {
+        setPendingTakeoverUser(found);
+        return;
+      }
+      await completeSignIn(found, { kickOtherDevices: false });
+    } finally {
+      setIsCheckingSession(false);
+    }
   };
+
+  const handleLogout = useCallback(() => {
+    sessionTokenRef.current = null;
+    try {
+      localStorage.removeItem(STORAGE_SESSION_TOKEN);
+      localStorage.removeItem(STORAGE_SESSION);
+    } catch {
+      // ignore storage errors
+    }
+    setPendingTakeoverUser(null);
+    setCurrentUser(null);
+  }, []);
 
   const handleCompleteForcedPasswordChange = async (e) => {
     e.preventDefault();
@@ -949,9 +1098,16 @@ export default function App() {
     }
   };
 
-  const handleGenerateLetterAi = async ({ prompt, subject, language, docType }) => {
-    const formatted = await formatAnnouncementMessage(prompt || subject, {
-      subject: `${docType} (${language}): ${subject}`,
+  const handleGenerateLetterAi = async ({
+    prompt,
+    subject,
+    conceptualSubject,
+    language,
+    docType,
+  }) => {
+    const topic = conceptualSubject || subject || prompt;
+    const formatted = await formatAnnouncementMessage(prompt || topic, {
+      subject: `${docType} (${language}): ${topic}`,
       branchName: currentUser?.branch || 'Arsi Negele',
       managerName: currentUser?.fullName || currentUser?.username || '',
     });
@@ -1370,7 +1526,7 @@ export default function App() {
     if (!isSuperAdmin) return;
     const clean = String(username || '').trim().toLowerCase();
     const nextPass = String(tempPassword || '').trim();
-    if (!clean || clean === 'hussienh') return;
+    if (!clean) return;
     if (nextPass.length !== PASSWORD_LENGTH) {
       setAdminNoticeTone('error');
       setAdminPasswordNotice('Temporary password must be exactly 4 characters.');
@@ -1378,7 +1534,7 @@ export default function App() {
     }
 
     const target = users.find((u) => String(u.username).toLowerCase() === clean);
-    if (!target || target.role === 'super_admin') return;
+    if (!target) return;
 
     const updated = { ...target, password: nextPass, mustChangePassword: true };
 
@@ -1408,9 +1564,46 @@ export default function App() {
   const handleDeleteUser = (username) => {
     if (!isSuperAdmin) return;
     const clean = String(username || '').trim().toLowerCase();
-    if (!clean || clean === 'hussienh') return;
+    if (!clean) return;
+    if (clean === 'hussienh' && users.length <= 1) {
+      setAdminNoticeTone('error');
+      setAdminPasswordNotice('Cannot delete the last remaining super admin account.');
+      return;
+    }
     setUsers((prev) => prev.filter((u) => String(u.username).toLowerCase() !== clean));
-    addLog('DELETE_USER', `Deleted user @${clean} (local only)`);
+    if (resetTargetUsername.toLowerCase() === clean) {
+      setResetTargetUsername('');
+      setResetTempPassword('');
+    }
+    addLog('DELETE_USER', `Deleted user @${clean}`);
+    setAdminNoticeTone('success');
+    setAdminPasswordNotice(`Deleted user @${clean}.`);
+  };
+
+  const toggleSelectLog = (id) => {
+    setSelectedLogIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleSelectAllLogs = () => {
+    if (selectedLogIds.size === logs.length) {
+      setSelectedLogIds(new Set());
+    } else {
+      setSelectedLogIds(new Set(logs.map((l) => l.id)));
+    }
+  };
+
+  const handleDeleteSelectedLogs = () => {
+    if (!isSuperAdmin || selectedLogIds.size === 0) return;
+    const count = selectedLogIds.size;
+    setLogs((prev) => prev.filter((l) => !selectedLogIds.has(l.id)));
+    setSelectedLogIds(new Set());
+    setAdminNoticeTone('success');
+    setAdminPasswordNotice(`Deleted ${count} selected audit log entr${count === 1 ? 'y' : 'ies'}.`);
   };
 
   const startDashEdit = (post) => {
@@ -1496,52 +1689,90 @@ export default function App() {
           touchAction: 'manipulation',
         }}
       >
-        <form
-          onSubmit={handleLogin}
-          className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 space-y-3.5 shadow-sm"
-        >
-          <div className="text-center space-y-1">
-            <img
-              src="/awash-bank.png"
-              alt="Awash Bank"
-              className="mx-auto h-11 w-auto object-contain"
-              onError={(e) => {
-                e.currentTarget.style.display = 'none';
-              }}
-            />
-            <h1 className="text-base font-extrabold text-[#26399A]">Branch Communications</h1>
+        {pendingTakeoverUser ? (
+          <div className="w-full max-w-sm rounded-2xl border border-amber-300 bg-white p-5 space-y-4 shadow-sm">
+            <div className="space-y-1">
+              <h1 className="text-base font-extrabold text-[#26399A]">
+                Active Session Detected
+              </h1>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                <span className="font-semibold text-slate-900">
+                  @{pendingTakeoverUser.username}
+                </span>{' '}
+                is currently signed in on another device. Continuing will sign out the other
+                device.
+              </p>
+            </div>
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  completeSignIn(pendingTakeoverUser, { kickOtherDevices: true })
+                }
+                className="w-full rounded-xl bg-[#E65100] py-3 text-sm font-semibold text-white hover:bg-[#cc4700]"
+              >
+                Continue & Sign Out Other Device
+              </button>
+              <button
+                type="button"
+                onClick={() => setPendingTakeoverUser(null)}
+                className="w-full rounded-xl border border-slate-200 py-2.5 text-xs font-semibold text-slate-700"
+              >
+                Cancel
+              </button>
+            </div>
           </div>
-          {loginError && (
-            <div className="rounded-xl bg-red-50 px-3 py-2 text-xs text-red-700">{loginError}</div>
-          )}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">Username</label>
-            <input
-              value={loginUsername}
-              onChange={(e) => setLoginUsername(e.target.value)}
-              autoCapitalize="none"
-              autoCorrect="off"
-              className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-base text-slate-900 select-text"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">Password</label>
-            <input
-              type="password"
-              maxLength={PASSWORD_LENGTH}
-              value={loginPassword}
-              onChange={(e) => setLoginPassword(e.target.value)}
-              placeholder="Enter 4-character password"
-              className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-base text-slate-900 select-text"
-            />
-          </div>
-          <button
-            type="submit"
-            className="w-full rounded-xl bg-[#26399A] py-3 text-sm font-semibold text-white active:scale-[0.99]"
+        ) : (
+          <form
+            onSubmit={handleLogin}
+            className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 space-y-3.5 shadow-sm"
           >
-            Sign In
-          </button>
-        </form>
+            <div className="text-center space-y-1">
+              <img
+                src="/awash-bank.png"
+                alt="Awash Bank"
+                className="mx-auto h-11 w-auto object-contain"
+                onError={(e) => {
+                  e.currentTarget.style.display = 'none';
+                }}
+              />
+              <h1 className="text-base font-extrabold text-[#26399A]">Branch Communications</h1>
+            </div>
+            {loginError && (
+              <div className="rounded-xl bg-red-50 px-3 py-2 text-xs text-red-700">
+                {loginError}
+              </div>
+            )}
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Username</label>
+              <input
+                value={loginUsername}
+                onChange={(e) => setLoginUsername(e.target.value)}
+                autoCapitalize="none"
+                autoCorrect="off"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-base text-slate-900 select-text"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Password</label>
+              <input
+                type="password"
+                maxLength={PASSWORD_LENGTH}
+                value={loginPassword}
+                onChange={(e) => setLoginPassword(e.target.value)}
+                placeholder="Enter 4-character password"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-base text-slate-900 select-text"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={isCheckingSession}
+              className="w-full rounded-xl bg-[#26399A] py-3 text-sm font-semibold text-white active:scale-[0.99] disabled:opacity-60"
+            >
+              {isCheckingSession ? 'Checking session...' : 'Sign In'}
+            </button>
+          </form>
+        )}
       </div>
     );
   }
@@ -1614,7 +1845,7 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => setCurrentUser(null)}
+            onClick={handleLogout}
             className="w-full rounded-xl border border-slate-200 py-2 text-xs font-semibold text-slate-600"
           >
             Sign Out
@@ -1687,7 +1918,7 @@ export default function App() {
 
       <AwashHeader
         currentUser={currentUser}
-        onLogout={() => setCurrentUser(null)}
+        onLogout={handleLogout}
         onOpenUsers={() => {
           setAdminPasswordNotice('');
           setActiveTab('admin');
@@ -2032,8 +2263,8 @@ export default function App() {
                           )}
                         </div>
                       </div>
-                      {!isProtected && (
-                        <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1.5">
+                        {!isProtected && (
                           <button
                             type="button"
                             onClick={() => {
@@ -2045,15 +2276,15 @@ export default function App() {
                           >
                             Reset Password
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteUser(u.username)}
-                            className="rounded-lg bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
-                          >
-                            Delete
-                          </button>
-                        </div>
-                      )}
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteUser(u.username)}
+                          className="rounded-lg bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
+                        >
+                          Delete
+                        </button>
+                      </div>
                     </div>
 
                     {!isProtected && isResetting && (
@@ -2080,14 +2311,51 @@ export default function App() {
               })}
             </div>
 
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-2">
-              <div className="text-xs font-bold text-[#26399A]">Audit Log</div>
-              {logs.map((l) => (
-                <div key={l.id} className="border-b border-slate-100 pb-1.5 text-xs">
-                  <span className="font-semibold text-[#26399A]">{l.action}</span> — {l.detail}{' '}
-                  <span className="text-slate-400">({l.actor})</span>
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={logs.length > 0 && selectedLogIds.size === logs.length}
+                    onChange={toggleSelectAllLogs}
+                    className="h-4 w-4 rounded border-slate-300 text-[#26399A]"
+                  />
+                  <span className="text-xs font-bold text-[#26399A]">
+                    Audit Log ({logs.length})
+                  </span>
                 </div>
-              ))}
+                {selectedLogIds.size > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleDeleteSelectedLogs}
+                    className="rounded-lg bg-red-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-red-700"
+                  >
+                    Delete Selected ({selectedLogIds.size})
+                  </button>
+                )}
+              </div>
+
+              {logs.length === 0 ? (
+                <div className="text-xs text-slate-400">No audit log entries.</div>
+              ) : (
+                logs.map((l) => (
+                  <label
+                    key={l.id}
+                    className="flex items-start gap-2 border-b border-slate-100 pb-1.5 text-xs cursor-pointer"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={selectedLogIds.has(l.id)}
+                      onChange={() => toggleSelectLog(l.id)}
+                      className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-[#26399A]"
+                    />
+                    <div className="min-w-0">
+                      <span className="font-semibold text-[#26399A]">{l.action}</span> —{' '}
+                      {l.detail} <span className="text-slate-400">({l.actor})</span>
+                    </div>
+                  </label>
+                ))
+              )}
             </div>
           </section>
         )}
