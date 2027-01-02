@@ -196,11 +196,52 @@ export async function formatAnnouncementMessage(rawInput = '', options = {}) {
   }
 }
 
-function extractBodyBranch(body = '') {
-  const match = String(body || '').match(
-    /\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?\s+Branch)\b/
-  );
-  return match ? match[1].trim() : '';
+function cleanSubjectCandidate(value = '') {
+  return String(value || '')
+    .replace(/^(?:subject|re)\s*:\s*/i, '')
+    .replace(/^(?:Official Letter|Inter Office Memo)\s*\([^)]+\)\s*:\s*/i, '')
+    .replace(/\s*[—–-]\s*[A-Za-z\s]+\s+Branch$/i, '')
+    .replace(/[.!?]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function condenseToConceptualSubject(text = '', fallbackSubject = '') {
+  const combined = `${fallbackSubject} ${text}`.toLowerCase();
+
+  if (/\b(audit|auditor)\b/.test(combined) && /\b(handover|handing|taking over|transition)\b/.test(combined)) {
+    return 'Request for Auditor Assignment for Branch Handover';
+  }
+  if (/\b(handover|handing|taking over|transition)\b/.test(combined)) {
+    return 'Request for Branch Handover Coordination';
+  }
+  if (/\b(leave|vacation|time off)\b/.test(combined) && /\b(request|approval|approve)\b/.test(combined)) {
+    return 'Request for Leave Approval';
+  }
+  if (/\b(delegate|delegating|acting)\b/.test(combined)) {
+    return 'Temporary Acting Delegation Notice';
+  }
+  if (/\b(discrepanc|justification)\b/.test(combined)) {
+    return 'Formal Justification and Corrective Action';
+  }
+  if (/\baudit\b/.test(combined) && /\b(response|findings)\b/.test(combined)) {
+    return 'Audit Findings Response and Compliance';
+  }
+
+  const cleanedFallback = cleanSubjectCandidate(fallbackSubject);
+  if (cleanedFallback) {
+    const words = cleanedFallback.split(/\s+/);
+    if (words.length <= 9) {
+      return cleanedFallback.slice(0, 80);
+    }
+    const verbMatch = cleanedFallback.match(
+      /\b(request(?:\s+for)?|approval\s+of|confirmation\s+of|update\s+on|notice\s+(?:of|for)|report\s+on)\b[\s\S]*$/i
+    );
+    const core = verbMatch ? verbMatch[0] : words.slice(0, 8).join(' ');
+    return core.replace(/[.!?]+$/g, '').trim().slice(0, 80);
+  }
+
+  return '';
 }
 
 export function deriveLetterSubject({
@@ -209,41 +250,12 @@ export function deriveLetterSubject({
   branchName = 'Arsi Negele',
 } = {}) {
   const rawBody = String(body || '');
-  const text = rawBody.toLowerCase();
-  const scope = extractBodyBranch(rawBody) || String(branchName || '').trim();
-  const branchSuffix = scope ? ` — ${scope}` : '';
-
-  if (/\bhandover\b/.test(text) && /\baudit\b/.test(text)) {
-    return `Request for Audit Support in Branch Handover${branchSuffix}`.slice(0, 120);
-  }
-  if (/\bhandover\b/.test(text)) {
-    return `Request for Branch Handover Coordination${branchSuffix}`.slice(0, 120);
-  }
-  if (/\b(leave|vacation|time off)\b/.test(text) && /\b(request|approval|approve)\b/.test(text)) {
-    return `Request for Leave Approval${branchSuffix}`.slice(0, 120);
-  }
-  if (/\b(delegate|delegating|acting)\b/.test(text)) {
-    return `Temporary Acting Delegation Notice${branchSuffix}`.slice(0, 120);
-  }
-  if (/\b(discrepanc|justification)\b/.test(text)) {
-    return `Formal Justification & Corrective Action Plan${branchSuffix}`.slice(0, 120);
-  }
-  if (/\baudit\b/.test(text) && /\b(response|findings)\b/.test(text)) {
-    return `Audit Findings Response & Compliance Update${branchSuffix}`.slice(0, 120);
-  }
+  const conceptual = condenseToConceptualSubject(rawBody, fallbackSubject);
+  if (conceptual) return conceptual;
 
   const explicitSubjectLine = rawBody.match(/^\s*(?:subject|re)\s*:\s*(.+)$/im);
   if (explicitSubjectLine?.[1]) {
-    return explicitSubjectLine[1].trim().slice(0, 120);
-  }
-
-  const cleanedFallback = String(fallbackSubject || '')
-    .replace(/^(?:subject|re)\s*:\s*/i, '')
-    .replace(/^(?:Official Letter|Inter Office Memo)\s*\([^)]+\)\s*:\s*/i, '')
-    .trim();
-
-  if (cleanedFallback) {
-    return cleanedFallback.slice(0, 120);
+    return cleanSubjectCandidate(explicitSubjectLine[1]).slice(0, 80);
   }
 
   const firstSentence = rawBody
@@ -253,10 +265,8 @@ export function deriveLetterSubject({
     .find(Boolean);
 
   if (firstSentence) {
-    return firstSentence.slice(0, 120);
+    return firstSentence.split(/\s+/).slice(0, 8).join(' ').slice(0, 80);
   }
 
-  return scope
-    ? `Official Correspondence — ${scope}`
-    : 'Official Correspondence';
+  return branchName ? `Official Correspondence — ${branchName} Branch` : 'Official Correspondence';
 }
