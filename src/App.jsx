@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AwashHeader from './components/AwashHeader.jsx';
 import BottomNav from './components/BottomNav.jsx';
 import RtgsComposer, { buildRtgsPostText } from './components/RtgsComposer.jsx';
@@ -139,6 +139,13 @@ export default function App() {
     const saved = loadJson(STORAGE_SOUND_ALERTS, true);
     return typeof saved === 'boolean' ? saved : true;
   });
+
+  // Keep latest sound setting in a ref so toggling mute does not reconnect Realtime
+  const soundEnabledRef = useRef(soundAlertsEnabled);
+  useEffect(() => {
+    soundEnabledRef.current = soundAlertsEnabled;
+  }, [soundAlertsEnabled]);
+
   const seenAlertIdsRef = useRef(new Set());
   const alertTimerRef = useRef(null);
 
@@ -187,7 +194,7 @@ export default function App() {
   const [profileBranch, setProfileBranch] = useState('Arsi Negele');
   const [profileSavedMsg, setProfileSavedMsg] = useState('');
 
-  const triggerPostAlert = ({ id, title, author, playSound = true }) => {
+  const triggerPostAlert = useCallback(({ id, title, author, playSound = true }) => {
     if (!id || seenAlertIdsRef.current.has(id)) return;
     seenAlertIdsRef.current.add(id);
 
@@ -197,7 +204,7 @@ export default function App() {
       author: author || 'Branch team',
     });
 
-    if (playSound && soundAlertsEnabled) {
+    if (playSound && soundEnabledRef.current) {
       playPostAlertSound();
     }
 
@@ -205,7 +212,7 @@ export default function App() {
     alertTimerRef.current = setTimeout(() => {
       setLiveAlert((prev) => (prev?.id === id ? null : prev));
     }, 6000);
-  };
+  }, []);
 
   // Unlock Web Audio on first user gesture (required on iPhone Safari/Chrome)
   useEffect(() => {
@@ -345,7 +352,8 @@ export default function App() {
 
   // Supabase Realtime subscription for new posts across all connected users
   useEffect(() => {
-    if (!currentUser || !supabase?.channel) return;
+    const username = currentUser?.username;
+    if (!username || !supabase?.channel) return;
 
     const channel = supabase
       .channel('branch-posts-alerts')
@@ -363,6 +371,11 @@ export default function App() {
               : [normalizedPost, ...prev]
           );
 
+          if (String(normalizedPost.author || '').toLowerCase() === String(username).toLowerCase()) {
+            seenAlertIdsRef.current.add(normalizedPost.id);
+            return;
+          }
+
           triggerPostAlert({
             id: normalizedPost.id,
             title:
@@ -377,12 +390,14 @@ export default function App() {
           });
         }
       )
-      .subscribe();
+      .subscribe((status, err) => {
+        console.log('branch-posts-alerts status:', status, err || '');
+      });
 
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [currentUser?.username, soundAlertsEnabled]);
+  }, [currentUser?.username, triggerPostAlert]);
 
   const isSuperAdmin =
     currentUser?.role === 'super_admin' ||
