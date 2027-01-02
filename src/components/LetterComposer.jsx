@@ -473,7 +473,7 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
               <img
                 src="/banks/awash-bank.png"
                 alt="Awash Bank"
-                className="h-[43px] w-auto object-contain"
+                className="h-[54px] w-auto object-contain"
               />
               <div className="mt-2 text-right text-[13px] leading-[1.55] text-[#111827]">
                 <div>
