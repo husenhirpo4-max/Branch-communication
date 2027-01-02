@@ -114,24 +114,37 @@ function isRequestAuthorized(request, url, env) {
 function buildAnnouncementPrompt(body) {
   const subject = normalizeText(body?.subject || body?.idea || '', MAX_SUBJECT_LEN);
   const optionalNote = normalizeText(body?.note || '', MAX_NOTE_LEN);
-  const branchName = normalizeText(body?.branchName || '', 120);
-  const managerName = normalizeText(body?.managerName || '', 120);
 
   return [
-    'You are an executive banking communications writer for Awash Bank.',
-    'PRIMARY RULE: Treat the Subject as the main prompt and source of truth for audience, occasion, tone, and intent.',
-    'OPTIONAL CONTEXT RULE: Only include concrete details from Optional Note (such as dates, times, venues, targets, or instructions) if they fit the Subject without contradicting it. If empty or conflicting, ignore it.',
-    'Output rules:',
-    '- Return ONLY the final announcement text (no markdown fences, no subject labels, no commentary, no signatures).',
-    '- Write warm, polished, grammatically flawless, conceptual paragraphs separated by blank lines.',
-    '- Adapt the greeting and closing naturally to the occasion.',
-    branchName ? `Branch: ${branchName}` : '',
-    managerName ? `Sender: ${managerName}` : '',
+    'Write a clean, direct announcement based ONLY on the Subject.',
+    'Strict rules:',
+    '- Return ONLY the final announcement text (no markdown fences, no subject labels, no commentary, no sign-offs).',
+    '- Do NOT add bank names, branches, regions, areas, cities, or "on behalf of ..." unless explicitly written in Subject or Optional Note.',
+    '- Do NOT invent dates, times, venues, or extra context.',
+    '- Keep it warm, natural, concise, and ready to post.',
+    optionalNote
+      ? `Optional Note (use only if directly aligned with Subject): ${optionalNote}`
+      : '',
     `Subject: ${subject}`,
-    `Optional Note: ${optionalNote}`,
   ]
     .filter(Boolean)
     .join('\n');
+}
+
+function sanitizeAnnouncementOutput(text) {
+  let out = stripMarkdownFences(text);
+  out = out
+    .replace(
+      /^(?:warm\s+)?greetings?\s+from\s+[^\n.]+[.!]\s*(?:on\s+behalf\s+of\s+[^\n.]+[.!]\s*)?/i,
+      ''
+    )
+    .replace(
+      /^on\s+behalf\s+of\s+(?:the\s+)?[^\n,.]+(?:area|region|district|branch)[^\n.]*[.!]\s*/i,
+      ''
+    )
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  return out;
 }
 
 function deriveFallbackSubject(idea) {
@@ -266,7 +279,7 @@ async function callGemini(apiKey, prompt, isLetter) {
           body: JSON.stringify({
             contents: [{ parts: [{ text: prompt }] }],
             generationConfig: {
-              temperature: isLetter ? 0.25 : 0.4,
+              temperature: isLetter ? 0.25 : 0.35,
               ...(isLetter ? { responseMimeType: 'application/json' } : {}),
             },
           }),
@@ -301,7 +314,7 @@ async function callPollinations(apiKey, prompt, isLetter) {
 
   const systemContent = isLetter
     ? 'You are a senior banking correspondence officer at Awash Bank. Return valid JSON {"subject":"...","body":"..."} only.'
-    : 'You are an executive banking communications writer for Awash Bank. Output clean plain text only without markdown fences.';
+    : 'You write short, direct announcements strictly from the given Subject. Never add bank names, areas, branches, or sign-offs unless explicitly requested.';
 
   for (const model of POLLINATIONS_MODELS) {
     try {
@@ -314,7 +327,7 @@ async function callPollinations(apiKey, prompt, isLetter) {
             { role: 'system', content: systemContent },
             { role: 'user', content: prompt },
           ],
-          temperature: isLetter ? 0.25 : 0.4,
+          temperature: isLetter ? 0.25 : 0.35,
         }),
       });
       if (res.ok) {
@@ -409,7 +422,8 @@ export default {
                 200
               );
             }
-            return jsonResponse({ text: result.text }, 200);
+            const cleanAnnouncement = sanitizeAnnouncementOutput(result.text);
+            return jsonResponse({ text: cleanAnnouncement }, 200);
           }
         }
 
