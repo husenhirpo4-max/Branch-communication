@@ -1,5 +1,5 @@
 const DEFAULT_ENDPOINT = '/api/generate-announcement';
-const DEFAULT_TIMEOUT_MS = 12000;
+const DEFAULT_TIMEOUT_MS = 15000;
 
 const normalizeWhitespace = (text = '') =>
   String(text || '').replace(/\s+/g, ' ').trim();
@@ -17,7 +17,7 @@ function cleanModelOutput(text = '') {
   return String(text || '')
     .replace(/^```[a-zA-Z]*\n?/g, '')
     .replace(/\n?```$/g, '')
-    .replace(/^(output|message|announcement)\s*:\s*/i, '')
+    .replace(/^(output|message|announcement|letter)\s*:\s*/i, '')
     .trim();
 }
 
@@ -53,13 +53,43 @@ function extractAudience(primary = '') {
   };
 }
 
-function localFallback(subject = '', note = '') {
+function localFallback(subject = '', note = '', options = {}) {
   const cleanSubject = normalizeWhitespace(subject);
   const cleanNote = normalizeWhitespace(note);
   const primary = cleanSubject || cleanNote;
   if (!primary) return '';
 
+  const branch = normalizeWhitespace(options.branchName || 'Arsi Negele');
   const lower = primary.toLowerCase();
+
+  // Letter-specific fallback when API is unreachable (never hijacks to audit-findings template)
+  if (options.mode === 'letter' || options.docType) {
+    const topic = stripTrailingPunctuation(cleanSubject || cleanNote);
+    const isIncidentInvestigation =
+      /\b(incident|investigat|fraud|discrepanc|shortage|loss)\b/.test(lower) &&
+      /\b(audit|auditor)\b/.test(lower);
+
+    if (isIncidentInvestigation) {
+      return [
+        `I am writing to bring to your attention a matter regarding ${topic}, which requires independent review and verification in line with Awash Bank policies and internal controls.`,
+        `I kindly request your office to assign an auditor to examine the relevant transactions, records, documents, and operational procedures surrounding this matter, establish the facts, and identify any control gaps or procedural irregularities.`,
+        `I am ready to provide all necessary documents, explanations, and supporting information to facilitate the review, and I assure you of my full cooperation throughout the process.`,
+        `I look forward to your timely confirmation and guidance for appropriate follow-up action.`,
+      ].join('\n\n');
+    }
+
+    const noteSentence =
+      cleanSubject && cleanNote && cleanNote.toLowerCase() !== cleanSubject.toLowerCase()
+        ? ` Additional context: ${toSentenceCase(stripTrailingPunctuation(cleanNote))}.`
+        : '';
+
+    return [
+      `I am writing regarding ${topic} for ${branch} Branch.${noteSentence}`,
+      `I kindly request your review of this matter and appropriate guidance or action in accordance with Awash Bank procedures.`,
+      `Thank you for your continued support and cooperation.`,
+    ].join('\n\n');
+  }
+
   const aud = extractAudience(primary);
   const noteBlock =
     cleanSubject && cleanNote
@@ -173,6 +203,13 @@ export async function formatAnnouncementMessage(rawInput = '', options = {}) {
         method: 'POST',
         headers,
         body: JSON.stringify({
+          mode: options.mode || 'announcement',
+          docType: options.docType || '',
+          language: options.language || 'English',
+          recipientName: normalizeWhitespace(options.recipientName || ''),
+          recipientAddress: normalizeWhitespace(options.recipientAddress || ''),
+          bodyParagraphs: options.bodyParagraphs ?? 'Auto',
+          pageCount: options.pageCount ?? 1,
           subject,
           note,
           idea,
@@ -192,7 +229,7 @@ export async function formatAnnouncementMessage(rawInput = '', options = {}) {
     return cleanModelOutput(data.text);
   } catch (err) {
     if (options.throwOnError) throw err;
-    return localFallback(subject, note);
+    return localFallback(subject, note, options);
   }
 }
 
@@ -206,56 +243,21 @@ function cleanSubjectCandidate(value = '') {
     .trim();
 }
 
-function condenseToConceptualSubject(text = '', fallbackSubject = '') {
-  const combined = `${fallbackSubject} ${text}`.toLowerCase();
-
-  if (/\b(audit|auditor)\b/.test(combined) && /\b(handover|handing|taking over|transition)\b/.test(combined)) {
-    return 'Request for Auditor Assignment for Branch Handover';
-  }
-  if (/\b(handover|handing|taking over|transition)\b/.test(combined)) {
-    return 'Request for Branch Handover Coordination';
-  }
-  if (/\b(leave|vacation|time off)\b/.test(combined) && /\b(request|approval|approve)\b/.test(combined)) {
-    return 'Request for Leave Approval';
-  }
-  if (/\b(delegate|delegating|acting)\b/.test(combined)) {
-    return 'Temporary Acting Delegation Notice';
-  }
-  if (/\b(discrepanc|justification)\b/.test(combined)) {
-    return 'Formal Justification and Corrective Action';
-  }
-  if (/\baudit\b/.test(combined) && /\b(response|findings)\b/.test(combined)) {
-    return 'Audit Findings Response and Compliance';
-  }
-
-  const cleanedFallback = cleanSubjectCandidate(fallbackSubject);
-  if (cleanedFallback) {
-    const words = cleanedFallback.split(/\s+/);
-    if (words.length <= 9) {
-      return cleanedFallback.slice(0, 80);
-    }
-    const verbMatch = cleanedFallback.match(
-      /\b(request(?:\s+for)?|approval\s+of|confirmation\s+of|update\s+on|notice\s+(?:of|for)|report\s+on)\b[\s\S]*$/i
-    );
-    const core = verbMatch ? verbMatch[0] : words.slice(0, 8).join(' ');
-    return core.replace(/[.!?]+$/g, '').trim().slice(0, 80);
-  }
-
-  return '';
-}
-
 export function deriveLetterSubject({
   body = '',
   fallbackSubject = '',
   branchName = 'Arsi Negele',
 } = {}) {
-  const rawBody = String(body || '');
-  const conceptual = condenseToConceptualSubject(rawBody, fallbackSubject);
-  if (conceptual) return conceptual;
+  const cleanedFallback = cleanSubjectCandidate(fallbackSubject);
+  if (cleanedFallback) {
+    return cleanedFallback.slice(0, 120);
+  }
 
+  const rawBody = String(body || '');
   const explicitSubjectLine = rawBody.match(/^\s*(?:subject|re)\s*:\s*(.+)$/im);
   if (explicitSubjectLine?.[1]) {
-    return cleanSubjectCandidate(explicitSubjectLine[1]).slice(0, 80);
+    const cleanedLine = cleanSubjectCandidate(explicitSubjectLine[1]);
+    if (cleanedLine) return cleanedLine.slice(0, 120);
   }
 
   const firstSentence = rawBody
@@ -265,8 +267,10 @@ export function deriveLetterSubject({
     .find(Boolean);
 
   if (firstSentence) {
-    return firstSentence.split(/\s+/).slice(0, 8).join(' ').slice(0, 80);
+    return cleanSubjectCandidate(firstSentence).slice(0, 120);
   }
 
-  return branchName ? `Official Correspondence — ${branchName} Branch` : 'Official Correspondence';
+  return branchName
+    ? `Official Correspondence — ${branchName} Branch`
+    : 'Official Correspondence';
 }
