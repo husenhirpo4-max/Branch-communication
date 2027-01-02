@@ -95,6 +95,19 @@ export function sanitizeLetterBody(rawText = '') {
   return text;
 }
 
+function extractAiResult(raw) {
+  if (raw && typeof raw === 'object') {
+    return {
+      body: raw.body ?? raw.text ?? '',
+      subject: raw.subject ?? '',
+    };
+  }
+  return {
+    body: raw ?? '',
+    subject: '',
+  };
+}
+
 export async function generateLetterWithAI(payload, callAiFn) {
   const prompt = buildLetterPrompt(payload);
   let raw = '';
@@ -117,5 +130,11 @@ export async function generateLetterWithAI(payload, callAiFn) {
     ].join('\n');
   }
 
-  return sanitizeLetterBody(raw);
+  const { body, subject } = extractAiResult(raw);
+  const sanitizedBody = sanitizeLetterBody(body);
+
+  if (raw && typeof raw === 'object') {
+    return { body: sanitizedBody, subject };
+  }
+  return sanitizedBody;
 }
