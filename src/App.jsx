@@ -9,7 +9,10 @@ import CommitmentsSummaryDashboard from './components/CommitmentsSummaryDashboar
 import EngagementAuditPanel from './components/EngagementAuditPanel.jsx';
 import SuperAdminUserCreator from './components/SuperAdminUserCreator.jsx';
 import ScreenshotGuard from './components/ScreenshotGuard.jsx';
-import { formatAnnouncementMessage } from './utils/formatAnnouncement.js';
+import {
+  formatAnnouncementMessage,
+  deriveLetterSubject,
+} from './utils/formatAnnouncement.js';
 import { supabase } from './lib/supabase.js';
 import {
   normalizePostRow,
@@ -1110,12 +1113,21 @@ export default function App() {
     docType,
   }) => {
     const topic = conceptualSubject || subject || prompt;
+    const branchName = currentUser?.branch || 'Arsi Negele';
     const formatted = await formatAnnouncementMessage(prompt || topic, {
       subject: `${docType} (${language}): ${topic}`,
-      branchName: currentUser?.branch || 'Arsi Negele',
+      branchName,
       managerName: currentUser?.fullName || currentUser?.username || '',
     });
-    return formatted || '';
+    const body = formatted || '';
+    const alignedSubject = deriveLetterSubject({
+      body,
+      fallbackSubject: subject || conceptualSubject || 'Official Correspondence',
+      branchName,
+    });
+
+    // Return the aligned subject alongside the generated body for callers that support objects
+    return { body, subject: alignedSubject };
   };
 
   const handlePublish = async (e) => {
