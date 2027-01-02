@@ -147,13 +147,11 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
       setRedoStack([]);
       setGeneratedText(sanitized);
 
-      const syncedSubject =
-        aiSubject ||
-        deriveLetterSubject({
-          body: sanitized,
-          fallbackSubject: resolveLetterSubject(subject, sanitized, language),
-          branchName: senderBranch,
-        });
+      const syncedSubject = deriveLetterSubject({
+        body: sanitized,
+        fallbackSubject: aiSubject || resolveLetterSubject(subject, sanitized, language),
+        branchName: senderBranch,
+      });
       setLetterSubject(syncedSubject);
       setIsEditing(false);
       onSaveAudit?.('LETTER_GENERATED', `${docType} (${language}) - ${refNo}`);
@@ -659,9 +657,9 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
               </div>
             </div>
 
-            {/* Recipient / Memo Header */}
+            {/* Recipient / Memo Header with clear gap before Subject */}
             {isMemo ? (
-              <div className="mb-5 text-[14px] leading-[1.45] text-[#111827]">
+              <div className="mb-8 text-[14px] leading-[1.45] text-[#111827]">
                 <div>
                   <span className="font-bold">TO:</span> {recipientName || 'Concerned Staff'}
                 </div>
@@ -671,7 +669,7 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
                 </div>
               </div>
             ) : (
-              <div className="mb-5 text-[14px] leading-[1.4] text-[#111827]">
+              <div className="mb-8 text-[14px] leading-[1.45] text-[#111827]">
                 <div className="font-bold">{recipientName || 'Concerned Official'}</div>
                 {recipientAddress && <div>{recipientAddress}</div>}
               </div>
@@ -679,13 +677,13 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
 
             {/* Subject Line: "Subject:" NOT underlined; conceptual subject text underlined */}
             {finalSubject && (
-              <div className="mb-5 text-[14px] font-bold text-[#111827]">
+              <div className="mb-6 text-[14px] font-bold text-[#111827]">
                 Subject:{' '}
                 <span className="underline underline-offset-4">{finalSubject}</span>
               </div>
             )}
 
-            {/* Body */}
+            {/* Body (no salutation/greeting line) */}
             {isEditing ? (
               <textarea
                 value={generatedText}
