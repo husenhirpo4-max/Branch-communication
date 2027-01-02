@@ -33,7 +33,6 @@ function stripMarkdownFences(text) {
   return String(text || '')
     .replace(/^```[a-zA-Z]*\n?/g, '')
     .replace(/\n?```$/g, '')
-    .replace(/^(output|message|announcement|letter)\s*:\s*/i, '')
     .trim();
 }
 
@@ -111,29 +110,102 @@ function isRequestAuthorized(request, url, env) {
   return { ok: true };
 }
 
-function buildAnnouncementPrompt(body) {
-  const subject = normalizeText(body?.subject || body?.idea || '', MAX_SUBJECT_LEN);
-  const optionalNote = normalizeText(body?.note || '', MAX_NOTE_LEN);
+async function runProviderChain({
+  geminiKey,
+  pollinationsKey,
+  preferred,
+  systemPrompt,
+  userPrompt,
+  temperature,
+  jsonMode,
+}) {
+  const headers = {
+    'Content-Type': 'application/json',
+    ...(pollinationsKey ? { Authorization: `Bearer ${pollinationsKey}` } : {}),
+  };
 
-  return [
-    'Write a clean, direct announcement based ONLY on the Subject.',
-    'Strict rules:',
-    '- Return ONLY the final announcement text (no markdown fences, no subject labels, no commentary, no sign-offs).',
-    '- Do NOT add bank names, branches, regions, areas, cities, or "on behalf of ..." unless explicitly written in Subject or Optional Note.',
-    '- Do NOT invent dates, times, venues, or extra context.',
-    '- Keep it warm, natural, concise, and ready to post.',
-    optionalNote
-      ? `Optional Note (use only if directly aligned with Subject): ${optionalNote}`
-      : '',
-    `Subject: ${subject}`,
-  ]
-    .filter(Boolean)
-    .join('\n');
+  const runGemini = async () => {
+    if (!geminiKey) return null;
+    for (const model of GEMINI_MODELS) {
+      try {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
+            geminiKey
+          )}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: systemPrompt }] },
+              contents: [{ parts: [{ text: userPrompt }] }],
+              generationConfig: {
+                temperature,
+                ...(jsonMode ? { responseMimeType: 'application/json' } : {}),
+              },
+            }),
+          }
+        );
+        if (!res.ok) continue;
+        const data = await res.json();
+        const rawText =
+          data?.candidates?.[0]?.content?.parts
+            ?.map((p) => p?.text || '')
+            .join('') || '';
+        const text = stripMarkdownFences(rawText);
+        if (text) return text;
+      } catch {
+        // try next model
+      }
+    }
+    return null;
+  };
+
+  const runPollinations = async () => {
+    if (!pollinationsKey) return null;
+    for (const model of POLLINATIONS_MODELS) {
+      try {
+        const res = await fetch('https://gen.pollinations.ai/v1/chat/completions', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            model,
+            messages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: userPrompt },
+            ],
+            temperature,
+          }),
+        });
+        if (!res.ok) continue;
+        const data = await res.json();
+        const rawText = data?.choices?.[0]?.message?.content || '';
+        const text = stripMarkdownFences(rawText);
+        if (text) return text;
+      } catch {
+        // try next model
+      }
+    }
+    return null;
+  };
+
+  const order =
+    preferred === 'pollinations'
+      ? [runPollinations, runGemini]
+      : [runGemini, runPollinations];
+
+  for (const fn of order) {
+    const out = await fn();
+    if (out) return out;
+  }
+  return null;
 }
 
-function sanitizeAnnouncementOutput(text) {
-  let out = stripMarkdownFences(text);
-  out = out
+// ============================================================================
+// COMMAND 1: ANNOUNCEMENTS (Standalone — no bank/area/letter framing)
+// ============================================================================
+function sanitizeAnnouncement(text) {
+  return stripMarkdownFences(text)
+    .replace(/^(output|message|announcement)\s*:\s*/i, '')
     .replace(
       /^(?:warm\s+)?greetings?\s+from\s+[^\n.]+[.!]\s*(?:on\s+behalf\s+of\s+[^\n.]+[.!]\s*)?/i,
       ''
@@ -144,15 +216,53 @@ function sanitizeAnnouncementOutput(text) {
     )
     .replace(/\n{3,}/g, '\n\n')
     .trim();
-  return out;
 }
 
-function deriveFallbackSubject(idea) {
+async function handleAnnouncementCommand(body, env, preferred) {
+  const subject = normalizeText(body.subject || body.idea || '', MAX_SUBJECT_LEN);
+  const note = normalizeText(body.note || '', MAX_NOTE_LEN);
+  if (!subject && !note) {
+    return jsonResponse({ error: 'Subject or idea is required' }, 400);
+  }
+
+  const systemPrompt = [
+    'You write short, direct announcements for the exact audience named in the Subject.',
+    'Never mention any bank, branch, area, region, or "on behalf of" unless explicitly typed in the Subject or Optional Note.',
+    'Never add subject headers, markdown fences, or signature blocks.',
+  ].join(' ');
+
+  const userPrompt = [
+    `Subject: ${subject || note}`,
+    note && note.toLowerCase() !== subject.toLowerCase()
+      ? `Optional Note (use only if directly aligned): ${note}`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const raw = await runProviderChain({
+    geminiKey: String(env.GEMINI_API_KEY || env.GOOGLE_API_KEY || '').trim(),
+    pollinationsKey: String(env.POLLINATIONS_API_KEY || '').trim(),
+    preferred,
+    systemPrompt,
+    userPrompt,
+    temperature: 0.35,
+    jsonMode: false,
+  });
+
+  if (!raw) return jsonResponse({ error: 'AI generation unavailable' }, 502);
+  return jsonResponse({ text: sanitizeAnnouncement(raw) }, 200);
+}
+
+// ============================================================================
+// COMMAND 2: LETTERS (Standalone — formal Awash Bank correspondence + JSON)
+// ============================================================================
+function deriveLetterFallbackSubject(idea) {
   const lower = String(idea || '').toLowerCase();
   if (/\b(expense|birr|etb|entertain|welfare|allowance)\b/.test(lower)) {
     return 'Request for Approval of Staff Welfare Expenditure';
   }
-  if (/\b(audit|auditor)\b/.test(lower) && /\b(handover|handing|taking over|transition)\b/.test(lower)) {
+  if (/\b(audit|auditor)\b/.test(lower) && /\b(handover|handing|transition)\b/.test(lower)) {
     return 'Request for Auditor Assignment for Branch Handover';
   }
   if (/\b(audit|auditor)\b/.test(lower) && /\b(investigat|incident|discrepanc)\b/.test(lower)) {
@@ -161,7 +271,7 @@ function deriveFallbackSubject(idea) {
   return 'Official Correspondence';
 }
 
-function sanitizeLetterBodyOnly(rawBody) {
+function sanitizeLetterBody(rawBody) {
   let text = String(rawBody || '')
     .replace(/\r\n/g, '\n')
     .replace(/^```[a-zA-Z]*\n?/g, '')
@@ -195,163 +305,97 @@ function sanitizeLetterBodyOnly(rawBody) {
   return text.replace(/\n{3,}/g, '\n\n').trim();
 }
 
-function parseLetterJson(rawText, fallbackIdea) {
+function parseLetterPayload(rawText, fallbackIdea) {
   const cleaned = stripMarkdownFences(rawText);
   try {
     const parsed = JSON.parse(cleaned);
-    const body = sanitizeLetterBodyOnly(parsed?.body || parsed?.text || '');
+    const body = sanitizeLetterBody(parsed?.body || parsed?.text || '');
     const subject = normalizeText(parsed?.subject || '', 120)
       .replace(/^(subject|re)\s*:\s*/i, '')
       .replace(/[.!?]+$/g, '');
     if (body) {
       return {
-        subject: subject || deriveFallbackSubject(fallbackIdea),
+        subject: subject || deriveLetterFallbackSubject(fallbackIdea),
         body,
       };
     }
   } catch {
-    // Fallback if model returned plain text
+    // Fallback to plain text if JSON parsing fails
   }
 
-  const body = sanitizeLetterBodyOnly(cleaned);
   return {
-    subject: deriveFallbackSubject(fallbackIdea),
-    body,
+    subject: deriveLetterFallbackSubject(fallbackIdea),
+    body: sanitizeLetterBody(cleaned),
   };
 }
 
-function buildLetterPrompt(body) {
-  const idea = normalizeText(
-    body?.note || body?.subject || body?.idea || '',
-    MAX_NOTE_LEN
-  );
-  const docType = normalizeText(body?.docType || 'Official Letter to Branch', 120);
-  const language = normalizeText(body?.language || 'English', 60);
-  const recipientName = normalizeText(body?.recipientName || '', 160);
-  const recipientAddress = normalizeText(body?.recipientAddress || '', 160);
-  const branchName = normalizeText(body?.branchName || '', 120);
-  const managerName = normalizeText(body?.managerName || '', 120);
-  const bodyParagraphs = body?.bodyParagraphs ?? 'Auto';
-  const pageCount = body?.pageCount ?? 1;
+async function handleLetterCommand(body, env, preferred) {
+  const idea = normalizeText(body.note || body.subject || body.idea || '', MAX_NOTE_LEN);
+  if (!idea) {
+    return jsonResponse({ error: 'Core idea or context is required' }, 400);
+  }
+
+  const docType = normalizeText(body.docType || 'Official Letter to Branch', 120);
+  const language = normalizeText(body.language || 'English', 60);
+  const recipientName = normalizeText(body.recipientName || '', 160);
+  const recipientAddress = normalizeText(body.recipientAddress || '', 160);
+  const branchName = normalizeText(body.branchName || '', 120);
+  const managerName = normalizeText(body.managerName || '', 120);
+  const bodyParagraphs = body.bodyParagraphs ?? 'Auto';
+  const pageCount = body.pageCount ?? 1;
 
   const paragraphRule =
     bodyParagraphs === 'Auto'
       ? 'Use 2 to 3 crisp, well-structured paragraphs.'
       : `Write EXACTLY ${bodyParagraphs} body paragraph(s).`;
 
-  return [
-    'You are an executive banking correspondence writer for Awash Bank (Ethiopia).',
-    'The user gives a raw core idea/context describing what the letter should achieve. Do NOT copy raw wording, typos, or draft phrasing into the Subject.',
-    'Return ONLY valid JSON with two keys: "subject" and "body" (no markdown fences).',
-    '- "subject": Concise, formal, grammatically polished executive subject line (max 10 words, Title Case, no "Subject:" prefix).',
-    `- "body": Formal letter body in ${language} for a ${docType}.`,
-    '  * Do NOT include Ref. No., Date, TO/FROM, Recipient address, "Subject:", greeting ("Dear ..."), or sign-off ("Sincerely,").',
-    '  * Use first-person singular ("I", "my", "me", "mine") for the single sender; fix grammar cleanly (e.g., "staff members" or "branch staff", never "staffs").',
-    `  * ${paragraphRule} Target a clean fit for ${pageCount} A4 page(s).`,
+  const systemPrompt = [
+    'You are a senior banking correspondence officer at Awash Bank (Ethiopia).',
+    'Return ONLY valid JSON {"subject":"...","body":"..."} with no markdown fences.',
+    'Never copy raw draft typos or phrasing into "subject".',
+  ].join(' ');
+
+  const userPrompt = [
+    `Document Type: ${docType}`,
+    `Language: ${language}`,
     recipientName ? `Recipient: ${recipientName}` : '',
-    recipientAddress ? `Recipient address: ${recipientAddress}` : '',
+    recipientAddress ? `Recipient Address: ${recipientAddress}` : '',
     branchName ? `Branch: ${branchName}` : '',
     managerName ? `Sender: ${managerName}` : '',
     `Core Idea & Context: ${idea}`,
+    'Rules:',
+    '- "subject": Concise, formal, Title Case subject line (max 10 words, no "Subject:" prefix).',
+    '- "body": Formal letter paragraphs only; NO Ref. No., Date, TO/FROM, Subject:, greeting ("Dear ..."), or sign-off ("Sincerely,").',
+    '- Use first-person singular ("I", "my", "me", "mine"); fix grammar cleanly (e.g., "staff members" or "branch staff", never "staffs").',
+    `- ${paragraphRule} Target a clean fit for ${pageCount} A4 page(s).`,
   ]
     .filter(Boolean)
     .join('\n');
+
+  const raw = await runProviderChain({
+    geminiKey: String(env.GEMINI_API_KEY || env.GOOGLE_API_KEY || '').trim(),
+    pollinationsKey: String(env.POLLINATIONS_API_KEY || '').trim(),
+    preferred,
+    systemPrompt,
+    userPrompt,
+    temperature: 0.25,
+    jsonMode: true,
+  });
+
+  if (!raw) return jsonResponse({ error: 'AI generation unavailable' }, 502);
+  const letter = parseLetterPayload(raw, idea);
+  return jsonResponse(
+    { subject: letter.subject, body: letter.body, text: letter.body },
+    200
+  );
 }
 
-function buildPrompt(body) {
-  if (String(body?.mode || '').toLowerCase() === 'letter') {
-    return buildLetterPrompt(body);
-  }
-  return buildAnnouncementPrompt(body);
-}
-
-async function callGemini(apiKey, prompt, isLetter) {
-  const errors = [];
-  for (const model of GEMINI_MODELS) {
-    try {
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
-          apiKey
-        )}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: {
-              temperature: isLetter ? 0.25 : 0.35,
-              ...(isLetter ? { responseMimeType: 'application/json' } : {}),
-            },
-          }),
-        }
-      );
-      if (res.ok) {
-        const data = await res.json();
-        const rawText =
-          data?.candidates?.[0]?.content?.parts
-            ?.map((p) => p?.text || '')
-            .join('') || '';
-        const text = stripMarkdownFences(rawText);
-        if (text) return { ok: true, text, provider: 'gemini', model };
-        errors.push(`${model}: empty response`);
-      } else {
-        const errText = await res.text().catch(() => '');
-        errors.push(`${model} (${res.status}): ${errText.slice(0, 120)}`);
-      }
-    } catch (err) {
-      errors.push(`${model}: ${String(err?.message || err)}`);
-    }
-  }
-  return { ok: false, error: errors.join(' | ') };
-}
-
-async function callPollinations(apiKey, prompt, isLetter) {
-  const errors = [];
-  const headers = {
-    'Content-Type': 'application/json',
-    ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
-  };
-
-  const systemContent = isLetter
-    ? 'You are a senior banking correspondence officer at Awash Bank. Return valid JSON {"subject":"...","body":"..."} only.'
-    : 'You write short, direct announcements strictly from the given Subject. Never add bank names, areas, branches, or sign-offs unless explicitly requested.';
-
-  for (const model of POLLINATIONS_MODELS) {
-    try {
-      const res = await fetch('https://gen.pollinations.ai/v1/chat/completions', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          model,
-          messages: [
-            { role: 'system', content: systemContent },
-            { role: 'user', content: prompt },
-          ],
-          temperature: isLetter ? 0.25 : 0.35,
-        }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        const rawText = data?.choices?.[0]?.message?.content || '';
-        const text = stripMarkdownFences(rawText);
-        if (text) return { ok: true, text, provider: 'pollinations', model };
-        errors.push(`${model}: empty response`);
-      } else {
-        const errText = await res.text().catch(() => '');
-        errors.push(`${model} (${res.status}): ${errText.slice(0, 120)}`);
-      }
-    } catch (err) {
-      errors.push(`${model}: ${String(err?.message || err)}`);
-    }
-  }
-  return { ok: false, error: errors.join(' | ') };
-}
-
+// ============================================================================
+// ENTRYPOINT
+// ============================================================================
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    const geminiKey = String(env.GEMINI_API_KEY || env.GOOGLE_API_KEY || '').trim();
-    const pollinationsKey = String(env.POLLINATIONS_API_KEY || '').trim();
 
     if (url.pathname === '/api/generate-announcement') {
       if (request.method !== 'POST') {
@@ -383,51 +427,13 @@ export default {
           return jsonResponse({ error: 'Invalid JSON body' }, 400);
         }
 
-        const subject = normalizeText(body.subject || '', MAX_SUBJECT_LEN);
-        const note = normalizeText(body.note || '', MAX_NOTE_LEN);
-        const idea = normalizeText(body.idea || subject || note, MAX_SUBJECT_LEN);
-
-        if (!idea) {
-          return jsonResponse({ error: 'Subject or idea is required' }, 400);
-        }
-
-        const isLetter = String(body.mode || '').toLowerCase() === 'letter';
-        const prompt = buildPrompt({ ...body, subject: subject || idea, note });
         const preferred = String(body.preferredProvider || 'auto').toLowerCase();
+        const mode = String(body.mode || 'announcement').toLowerCase();
 
-        const runGemini = async () => {
-          if (!geminiKey) return null;
-          const out = await callGemini(geminiKey, prompt, isLetter);
-          return out.ok ? out : null;
-        };
-
-        const runPollinations = async () => {
-          if (!pollinationsKey) return null;
-          const out = await callPollinations(pollinationsKey, prompt, isLetter);
-          return out.ok ? out : null;
-        };
-
-        const order =
-          preferred === 'pollinations'
-            ? [runPollinations, runGemini]
-            : [runGemini, runPollinations];
-
-        for (const fn of order) {
-          const result = await fn();
-          if (result) {
-            if (isLetter) {
-              const letter = parseLetterJson(result.text, idea);
-              return jsonResponse(
-                { subject: letter.subject, body: letter.body, text: letter.body },
-                200
-              );
-            }
-            const cleanAnnouncement = sanitizeAnnouncementOutput(result.text);
-            return jsonResponse({ text: cleanAnnouncement }, 200);
-          }
+        if (mode === 'letter') {
+          return await handleLetterCommand(body, env, preferred);
         }
-
-        return jsonResponse({ error: 'AI generation unavailable' }, 502);
+        return await handleAnnouncementCommand(body, env, preferred);
       } catch {
         return jsonResponse({ error: 'Internal generation error' }, 500);
       }
