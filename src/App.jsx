@@ -826,6 +826,15 @@ export default function App() {
 
     try {
       const insertResult = await insertPostToSupabase(newPost);
+
+      if (insertResult?.data?.id) {
+        const savedPost = normalizePostRow(insertResult.data);
+        seenAlertIdsRef.current.add(savedPost.id);
+        setPosts((prev) =>
+          prev.map((p) => (p.id === newPost.id ? savedPost : p))
+        );
+      }
+
       if (insertResult?.error || insertResult?.synced === false) {
         const errMsg = insertResult?.error?.message || 'Supabase insert failed';
         console.error('bf_posts insert failed:', insertResult?.error || insertResult);
