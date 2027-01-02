@@ -307,6 +307,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('feed');
   const [postType, setPostType] = useState('Announcements');
   const [announcementSubject, setAnnouncementSubject] = useState('');
+  const [announcementExpandCount, setAnnouncementExpandCount] = useState(0);
   const [postBody, setPostBody] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
   const [generateError, setGenerateError] = useState('');
@@ -1089,12 +1090,17 @@ export default function App() {
       return;
     }
 
+    const isExpand = Boolean(raw);
+    const nextExpandCount = isExpand ? announcementExpandCount + 1 : 0;
+
     setGenerateError('');
     setIsGenerating(true);
     try {
       const generated = await formatAnnouncementMessage(raw, {
         mode: 'announcement',
         subject: subj,
+        expand: isExpand,
+        expandLevel: nextExpandCount,
         branchName: currentUser?.branch || 'Arsi Negele',
         managerName: currentUser?.fullName || currentUser?.username || '',
       });
@@ -1102,7 +1108,10 @@ export default function App() {
         typeof generated === 'string'
           ? generated
           : String(generated?.body || generated?.text || '').trim();
-      if (text) setPostBody(text);
+      if (text) {
+        setPostBody(text);
+        setAnnouncementExpandCount(nextExpandCount);
+      }
     } catch {
       setGenerateError('Could not generate message. Please try again.');
     } finally {
@@ -1324,6 +1333,7 @@ export default function App() {
       );
       setPostBody('');
       setAnnouncementSubject('');
+      setAnnouncementExpandCount(0);
 
       if (effectiveType === 'Rtgs') {
         setActiveTab(rtgsDirection === 'Outgoing' ? 'outgoing' : 'incoming');
@@ -2142,6 +2152,7 @@ export default function App() {
                 onChange={(e) => {
                   if (!isSuperAdmin) return;
                   setPostType(e.target.value);
+                  setAnnouncementExpandCount(0);
                   setGenerateError('');
                 }}
                 disabled={!isSuperAdmin}
@@ -2206,7 +2217,10 @@ export default function App() {
                           <input
                             type="text"
                             value={announcementSubject}
-                            onChange={(e) => setAnnouncementSubject(e.target.value)}
+                            onChange={(e) => {
+                              setAnnouncementSubject(e.target.value);
+                              setAnnouncementExpandCount(0);
+                            }}
                             placeholder="e.g., Happy new year all managers"
                             className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm select-text"
                           />
