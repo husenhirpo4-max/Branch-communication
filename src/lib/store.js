@@ -26,22 +26,50 @@ export function writeLocal(key, value) {
   }
 }
 
+function parseRtgsDirection(row = {}, snap = {}) {
+  const candidates = [
+    row.bank_direction,
+    row.rtgs_direction,
+    row.rtgsDirection,
+    row.rtgs_type,
+    row.rtgsSubtype,
+    snap.rtgsDirection,
+    snap.rtgs_direction,
+  ];
+
+  for (const val of candidates) {
+    const s = String(val || '').trim().toLowerCase();
+    if (!s) continue;
+    if (s === 'outgoing' || s.startsWith('outgoing')) return 'Outgoing';
+    if (s === 'incoming' || s.startsWith('incoming')) return 'Incoming';
+  }
+
+  const content = String(row.content || row.body || '');
+  if (/\boutgoing\s*rtgs\b/i.test(content)) return 'Outgoing';
+  if (/\bincoming\s*rtgs\b/i.test(content)) return 'Incoming';
+  if (/^\s*to\s*:/im.test(content) && !/^\s*from\s*:/im.test(content)) return 'Outgoing';
+
+  return 'Incoming';
+}
+
 export function normalizePostRow(row = {}) {
-  const snap = row.author_snapshot || {};
+  const snap =
+    row.author_snapshot && typeof row.author_snapshot === 'object'
+      ? row.author_snapshot
+      : {};
   const category = row.category || row.type || 'Announcements';
-  const direction =
-    row.bank_direction === 'Outgoing' || row.rtgs_type === 'Outgoing Rtgs'
-      ? 'Outgoing'
-      : 'Incoming';
+  const direction = category === 'Rtgs' ? parseRtgsDirection(row, snap) : null;
   const tsSource = row.inserted_at || row.created_at;
 
   return {
     id: row.id,
     type: category,
     subject: row.subject || snap.subject || '',
-    rtgsDirection: category === 'Rtgs' ? direction : null,
-    bankName: row.bank_name || '',
-    amount: row.amount || '',
+    rtgsDirection: direction,
+    rtgs_direction: direction,
+    rtgsSubtype: category === 'Rtgs' ? `${direction} Rtgs` : null,
+    bankName: row.bank_name || snap.bankName || '',
+    amount: row.amount ?? snap.amount ?? '',
     author: row.author_username || row.author || 'hussienh',
     body: row.content || row.body || '',
     createdAt: tsSource ? new Date(tsSource).getTime() : Date.now(),
@@ -179,12 +207,19 @@ export async function loadPostsFromSupabase() {
 }
 
 export async function insertPostToSupabase(post) {
-  if (!supabase) return { synced: false, data: null, error: new Error('Supabase client not initialized') };
+  if (!supabase) {
+    return { synced: false, data: null, error: new Error('Supabase client not initialized') };
+  }
   try {
+    const isRtgs = post.type === 'Rtgs';
+    const direction = isRtgs
+      ? parseRtgsDirection(post, { rtgsDirection: post.rtgsDirection })
+      : '';
+
     const payload = {
       category: post.type,
-      rtgs_type: post.type === 'Rtgs' ? `${post.rtgsDirection || 'Incoming'} Rtgs` : '',
-      bank_direction: post.type === 'Rtgs' ? post.rtgsDirection || 'Incoming' : '',
+      rtgs_type: isRtgs ? `${direction} Rtgs` : '',
+      bank_direction: isRtgs ? direction : '',
       bank_name: post.bankName || '',
       amount: post.amount || '',
       content: post.body || '',
@@ -192,13 +227,22 @@ export async function insertPostToSupabase(post) {
       author_snapshot: {
         viewers: post.viewers || [],
         subject: post.subject || '',
+        rtgsDirection: isRtgs ? direction : null,
+        bankName: post.bankName || '',
+        amount: post.amount || '',
       },
       expires_at: post.expiresAt ? new Date(post.expiresAt).toISOString() : null,
       reactions: post.reactions || { like: [], love: [] },
       replies: post.replies || [],
       created_at: new Date(post.createdAt || Date.now()).toISOString(),
     };
-    const { data, error } = await supabase.from('bf_posts').insert(payload).select('*').single();
+
+    const { data, error } = await supabase
+      .from('bf_posts')
+      .insert(payload)
+      .select('*')
+      .single();
+
     return { synced: !error, data, error };
   } catch (error) {
     return { synced: false, data: null, error };
@@ -208,18 +252,36 @@ export async function insertPostToSupabase(post) {
 export async function updatePostInSupabase(post) {
   if (!supabase || !post?.id) return { synced: false };
   try {
+    const isRtgs = post.type === 'Rtgs';
+    const direction = isRtgs
+      ? parseRtgsDirection(post, { rtgsDirection: post.rtgsDirection })
+      : '';
+
+    const updatePayload = {
+      content: post.body,
+      reactions: post.reactions || { like: [], love: [] },
+      replies: post.replies || [],
+      author_snapshot: {
+        viewers: post.viewers || [],
+        subject: post.subject || '',
+        rtgsDirection: isRtgs ? direction : null,
+        bankName: post.bankName || '',
+        amount: post.amount || '',
+      },
+    };
+
+    if (isRtgs && direction) {
+      updatePayload.bank_direction = direction;
+      updatePayload.rtgs_type = `${direction} Rtgs`;
+      if (post.bankName) updatePayload.bank_name = post.bankName;
+      if (post.amount !== undefined) updatePayload.amount = post.amount;
+    }
+
     const { error } = await supabase
       .from('bf_posts')
-      .update({
-        content: post.body,
-        reactions: post.reactions || { like: [], love: [] },
-        replies: post.replies || [],
-        author_snapshot: {
-          viewers: post.viewers || [],
-          subject: post.subject || '',
-        },
-      })
+      .update(updatePayload)
       .eq('id', post.id);
+
     return { synced: !error, error };
   } catch (error) {
     return { synced: false, error };
