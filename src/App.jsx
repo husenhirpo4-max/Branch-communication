@@ -109,6 +109,30 @@ function buildAlertTitle(post) {
   return `New ${post.type || 'branch'} posted`;
 }
 
+function mergeRemotePosts(prevPosts, remoteRows) {
+  const normalized = (Array.isArray(remoteRows) ? remoteRows : [])
+    .map((row) => normalizePostRow(row))
+    .filter((p) => p?.id);
+
+  const remoteMap = new Map(normalized.map((p) => [p.id, p]));
+  const prevMap = new Map((Array.isArray(prevPosts) ? prevPosts : []).map((p) => [p.id, p]));
+  const merged = [];
+
+  for (const rp of normalized) {
+    const existing = prevMap.get(rp.id);
+    merged.push(existing ? { ...existing, ...rp } : rp);
+  }
+
+  // Keep only optimistic posts that are still in-flight and not yet in Supabase
+  for (const [id, localPost] of prevMap.entries()) {
+    if (String(id).startsWith('p-') && !remoteMap.has(id) && localPost?._optimistic) {
+      merged.push(localPost);
+    }
+  }
+
+  return merged;
+}
+
 export default function App() {
   const [users, setUsers] = useState(() => {
     const saved = loadJson(STORAGE_USERS, DEFAULT_USERS);
@@ -143,7 +167,6 @@ export default function App() {
   );
   const [currentUser, setCurrentUser] = useState(() => loadJson(STORAGE_SESSION, null));
 
-  // Real-time alert banner + sound preference
   const [liveAlert, setLiveAlert] = useState(null);
   const [syncNotice, setSyncNotice] = useState('');
   const [soundAlertsEnabled, setSoundAlertsEnabled] = useState(() => {
@@ -151,7 +174,6 @@ export default function App() {
     return typeof saved === 'boolean' ? saved : true;
   });
 
-  // Keep latest sound setting in a ref so toggling mute does not reconnect Realtime
   const soundEnabledRef = useRef(soundAlertsEnabled);
   useEffect(() => {
     soundEnabledRef.current = soundAlertsEnabled;
@@ -160,18 +182,17 @@ export default function App() {
   const seenAlertIdsRef = useRef(new Set());
   const alertTimerRef = useRef(null);
   const isInitialPostHydrationRef = useRef(true);
+  const syncInFlightRef = useRef(false);
 
   const [loginUsername, setLoginUsername] = useState('hussienh');
   const [loginPassword, setLoginPassword] = useState('');
   const [loginError, setLoginError] = useState('');
 
-  // Forced first-login / post-reset password change state
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [passwordError, setPasswordError] = useState('');
   const [isSavingPassword, setIsSavingPassword] = useState(false);
 
-  // Anytime profile password change state
   const [currentPasswordInput, setCurrentPasswordInput] = useState('');
   const [profileNewPassword, setProfileNewPassword] = useState('');
   const [profileConfirmPassword, setProfileConfirmPassword] = useState('');
@@ -179,7 +200,6 @@ export default function App() {
   const [profilePasswordSavedMsg, setProfilePasswordSavedMsg] = useState('');
   const [isUpdatingProfilePassword, setIsUpdatingProfilePassword] = useState(false);
 
-  // Super Admin password reset & sync notice state
   const [resetTargetUsername, setResetTargetUsername] = useState('');
   const [resetTempPassword, setResetTempPassword] = useState('');
   const [adminPasswordNotice, setAdminPasswordNotice] = useState('');
@@ -231,7 +251,83 @@ export default function App() {
     }, 6000);
   }, []);
 
-  // Unlock Web Audio on first user gesture (required on iPhone Safari/Chrome)
+  const ingestIncomingPost = useCallback(
+    (rawPost, activeUsername, { allowAlert = true } = {}) => {
+      if (!rawPost?.id) return;
+      const normalizedPost = normalizePostRow(rawPost);
+
+      setPosts((prev) => {
+        const idx = prev.findIndex((p) => p.id === normalizedPost.id);
+        if (idx >= 0) {
+          const updated = [...prev];
+          updated[idx] = { ...prev[idx], ...normalizedPost, _optimistic: false };
+          return updated;
+        }
+        return [normalizedPost, ...prev];
+      });
+
+      const isOwnPost =
+        activeUsername &&
+        String(normalizedPost.author || '').toLowerCase() ===
+          String(activeUsername).toLowerCase();
+
+      if (isOwnPost) {
+        seenAlertIdsRef.current.add(normalizedPost.id);
+        return;
+      }
+
+      if (allowAlert && !isInitialPostHydrationRef.current) {
+        triggerPostAlert({
+          id: normalizedPost.id,
+          title: buildAlertTitle(normalizedPost),
+          author: normalizedPost.author,
+          playSound: true,
+        });
+      }
+    },
+    [triggerPostAlert]
+  );
+
+  const syncPostsFromServer = useCallback(
+    async (activeUsername) => {
+      if (syncInFlightRef.current) return;
+      syncInFlightRef.current = true;
+      try {
+        const remotePosts = await loadPostsFromSupabase();
+        if (!Array.isArray(remotePosts)) return;
+
+        const normalizedList = remotePosts.map((p) => normalizePostRow(p));
+        setPosts((prev) => mergeRemotePosts(prev, normalizedList));
+
+        if (isInitialPostHydrationRef.current) {
+          for (const rp of normalizedList) {
+            if (rp?.id) seenAlertIdsRef.current.add(rp.id);
+          }
+          isInitialPostHydrationRef.current = false;
+          return;
+        }
+
+        if (!activeUsername) return;
+        for (const rp of normalizedList) {
+          if (!rp?.id || seenAlertIdsRef.current.has(rp.id)) continue;
+          if (String(rp.author || '').toLowerCase() === String(activeUsername).toLowerCase()) {
+            seenAlertIdsRef.current.add(rp.id);
+            continue;
+          }
+          triggerPostAlert({
+            id: rp.id,
+            title: buildAlertTitle(rp),
+            author: rp.author,
+            playSound: true,
+          });
+        }
+      } finally {
+        syncInFlightRef.current = false;
+      }
+    },
+    [triggerPostAlert]
+  );
+
   useEffect(() => {
     const onFirstGesture = () => {
       unlockAlertSound();
@@ -247,7 +343,6 @@ export default function App() {
     };
   }, []);
 
-  // Block pinch-zoom, double-tap zoom, and gesture scaling across the entire app
   useEffect(() => {
     let lastTouchEnd = 0;
 
@@ -360,7 +455,7 @@ export default function App() {
           if (rp?.id) seenAlertIdsRef.current.add(rp.id);
         }
         isInitialPostHydrationRef.current = false;
-        setPosts(remotePosts);
+        setPosts((prev) => mergeRemotePosts(prev, remotePosts));
       } else {
         isInitialPostHydrationRef.current = false;
       }
@@ -370,120 +465,80 @@ export default function App() {
     };
   }, []);
 
-  // Supabase Realtime subscription for new posts across all connected users
+  // Universal Supabase Realtime subscription for ALL users' INSERT, UPDATE, and DELETE on bf_posts
   useEffect(() => {
     const username = currentUser?.username;
     if (!username || !supabase?.channel) return;
 
+    const channelName = `branch-posts-live-${String(username).toLowerCase()}`;
     const channel = supabase
-      .channel('branch-posts-alerts')
+      .channel(channelName)
       .on(
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'bf_posts' },
         (payload) => {
-          const row = payload.new;
-          if (!row?.id) return;
-
-          const normalizedPost = normalizePostRow(row);
-          setPosts((prev) =>
-            prev.some((p) => p.id === normalizedPost.id)
-              ? prev
-              : [normalizedPost, ...prev]
-          );
-
-          if (
-            String(normalizedPost.author || '').toLowerCase() ===
-            String(username).toLowerCase()
-          ) {
-            seenAlertIdsRef.current.add(normalizedPost.id);
-            return;
-          }
-
-          triggerPostAlert({
-            id: normalizedPost.id,
-            title: buildAlertTitle(normalizedPost),
-            author: normalizedPost.author,
-            playSound: true,
-          });
+          ingestIncomingPost(payload.new, username, { allowAlert: true });
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'bf_posts' },
+        (payload) => {
+          ingestIncomingPost(payload.new, username, { allowAlert: false });
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: 'DELETE', schema: 'public', table: 'bf_posts' },
+        (payload) => {
+          const deletedId = payload.old?.id;
+          if (!deletedId) return;
+          seenAlertIdsRef.current.delete(deletedId);
+          setPosts((prev) => prev.filter((p) => p.id !== deletedId));
         }
       )
       .subscribe((status, err) => {
-        console.log('branch-posts-alerts status:', status, err || '');
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          console.warn('branch-posts-live status:', status, err || '');
+          syncPostsFromServer(username);
+        }
       });
 
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [currentUser?.username, triggerPostAlert]);
+  }, [currentUser?.username, ingestIncomingPost, syncPostsFromServer]);
 
-  // Fallback sync on visibility change and every 25s while signed in
+  // Fast fallback sync on visibility/online changes and every 5s while visible
   useEffect(() => {
     const username = currentUser?.username;
     if (!username) return;
 
-    let cancelled = false;
-
-    const syncPosts = async () => {
-      const remotePosts = await loadPostsFromSupabase();
-      if (cancelled || !Array.isArray(remotePosts) || remotePosts.length === 0) return;
-
-      const normalizedList = remotePosts.map((p) => normalizePostRow(p));
-
-      setPosts((prev) => {
-        const prevMap = new Map(prev.map((p) => [p.id, p]));
-        const merged = [];
-        for (const rp of normalizedList) {
-          if (!rp?.id) continue;
-          const existing = prevMap.get(rp.id);
-          merged.push(existing ? { ...existing, ...rp } : rp);
-          prevMap.delete(rp.id);
-        }
-        for (const leftover of prevMap.values()) {
-          merged.push(leftover);
-        }
-        return merged;
-      });
-
-      if (isInitialPostHydrationRef.current) {
-        for (const rp of normalizedList) {
-          if (rp?.id) seenAlertIdsRef.current.add(rp.id);
-        }
-        isInitialPostHydrationRef.current = false;
-        return;
-      }
-
-      for (const rp of normalizedList) {
-        if (!rp?.id || seenAlertIdsRef.current.has(rp.id)) continue;
-        if (String(rp.author || '').toLowerCase() === String(username).toLowerCase()) {
-          seenAlertIdsRef.current.add(rp.id);
-          continue;
-        }
-        triggerPostAlert({
-          id: rp.id,
-          title: buildAlertTitle(rp),
-          author: rp.author,
-          playSound: true,
-        });
-      }
-    };
-
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
         unlockAlertSound();
-        syncPosts();
+        syncPostsFromServer(username);
       }
     };
+    const onOnline = () => {
+      syncPostsFromServer(username);
+    };
 
-    syncPosts();
+    syncPostsFromServer(username);
     document.addEventListener('visibilitychange', onVisibility);
-    const timer = setInterval(syncPosts, 25000);
+    window.addEventListener('online', onOnline);
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        syncPostsFromServer(username);
+      }
+    }, 5000);
 
     return () => {
-      cancelled = true;
       document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('online', onOnline);
       clearInterval(timer);
     };
-  }, [currentUser?.username, triggerPostAlert]);
+  }, [currentUser?.username, syncPostsFromServer]);
 
   const isSuperAdmin =
     currentUser?.role === 'super_admin' ||
@@ -838,6 +893,7 @@ export default function App() {
       reactions: { like: [], love: [] },
       replies: [],
       viewers: [currentUser.username],
+      _optimistic: true,
     };
 
     setIsPublishing(true);
@@ -869,7 +925,7 @@ export default function App() {
               ])
             ),
           }
-        : newPost;
+        : { ...newPost, _optimistic: false };
 
       seenAlertIdsRef.current.add(tempId);
       seenAlertIdsRef.current.add(savedPost.id);
@@ -891,6 +947,8 @@ export default function App() {
       } else {
         setActiveTab('feed');
       }
+
+      syncPostsFromServer(currentUser.username);
     } catch (err) {
       const errMsg = err?.message || 'Unexpected error while publishing';
       console.error('handlePublish threw:', err);
@@ -1019,6 +1077,7 @@ export default function App() {
 
   const handleDeletePost = (postId) => {
     if (!isSuperAdmin) return;
+    seenAlertIdsRef.current.delete(postId);
     setPosts((prev) => prev.filter((p) => p.id !== postId));
     if (dashEditingPostId === postId) {
       setDashEditingPostId(null);
@@ -1064,7 +1123,7 @@ export default function App() {
     const cleanUsername = String(userObj.username || '').trim().toLowerCase();
     const effectiveRole =
       cleanUsername === 'hussienh'
-        ? 'super_admin'
+        ? 'super__admin'
         : userObj.role === 'super_admin'
           ? 'super_admin'
           : 'user';
