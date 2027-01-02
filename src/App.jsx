@@ -106,26 +106,37 @@ function normalizeDirectionValue(val) {
   return null;
 }
 
-function resolveRtgsDirection(raw, fallback = null) {
+function getStrictRtgsDirection(post, fallback = null) {
+  if (!post || post.type !== 'Rtgs') return null;
+
+  const body = String(post.body || post.content || '');
+  const hasTo = /^\s*to\s*:/im.test(body);
+  const hasFrom = /^\s*from\s*:/im.test(body);
+  if (hasTo && !hasFrom) return 'Outgoing';
+  if (hasFrom && !hasTo) return 'Incoming';
+
   const explicitCols = [
-    raw?.rtgs_direction,
-    raw?.rtgsDirection,
-    raw?.direction,
+    post.rtgsDirection,
+    post.rtgs_direction,
+    post.rtgsSubtype,
+    post.rtgs_type,
+    post.bank_direction,
+    post.direction,
+    post._rtgsDirectionLocked,
   ];
   for (const col of explicitCols) {
     const parsed = normalizeDirectionValue(col);
     if (parsed) return parsed;
   }
 
-  const subtypeParsed = normalizeDirectionValue(raw?.rtgsSubtype);
-  if (subtypeParsed) return subtypeParsed;
-
-  const body = String(raw?.body || '');
   if (/\boutgoing\s*rtgs\b/i.test(body)) return 'Outgoing';
   if (/\bincoming\s*rtgs\b/i.test(body)) return 'Incoming';
-  if (/^\s*to\s*:/im.test(body) && !/^\s*from\s*:/im.test(body)) return 'Outgoing';
 
   return normalizeDirectionValue(fallback) || 'Incoming';
+}
+
+function resolveRtgsDirection(raw, fallback = null) {
+  return getStrictRtgsDirection({ ...raw, type: 'Rtgs' }, fallback) || 'Incoming';
 }
 
 function normalizeRtgsPost(raw, lockedDirectionMap = null) {
@@ -136,12 +147,15 @@ function normalizeRtgsPost(raw, lockedDirectionMap = null) {
   const resolvedType = base.type || raw?.type || 'Announcements';
 
   if (resolvedType === 'Rtgs') {
-    const direction = locked || resolveRtgsDirection({ ...raw, ...base }, 'Incoming');
+    const direction =
+      locked || getStrictRtgsDirection({ ...raw, ...base, type: 'Rtgs' }, 'Incoming');
     return {
       ...base,
       type: 'Rtgs',
       rtgsDirection: direction,
       rtgs_direction: direction,
+      bank_direction: direction,
+      rtgs_type: `${direction} Rtgs`,
       _rtgsDirectionLocked: direction,
     };
   }
@@ -176,7 +190,7 @@ function mergeRemotePosts(prevPosts, remoteRows, deletedIdsSet, lockedDirectionM
       const locked =
         lockedDirectionMap.get(rp.id) ||
         existing._rtgsDirectionLocked ||
-        (rp.type === 'Rtgs' ? rp.rtgsDirection : null);
+        (rp.type === 'Rtgs' ? getStrictRtgsDirection(rp, rp.rtgsDirection) : null);
       merged.push({
         ...existing,
         ...rp,
@@ -356,7 +370,9 @@ export default function App() {
           const locked =
             lockedDirectionRef.current.get(normalizedPost.id) ||
             existing._rtgsDirectionLocked ||
-            (normalizedPost.type === 'Rtgs' ? normalizedPost.rtgsDirection : null);
+            (normalizedPost.type === 'Rtgs'
+              ? getStrictRtgsDirection(normalizedPost, normalizedPost.rtgsDirection)
+              : null);
           const updated = [...prev];
           updated[idx] = {
             ...existing,
@@ -705,18 +721,12 @@ export default function App() {
     }
     if (activeTab === 'incoming') {
       return posts.filter(
-        (p) =>
-          isActive(p) &&
-          p.type === 'Rtgs' &&
-          resolveRtgsDirection(p, p._rtgsDirectionLocked) === 'Incoming'
+        (p) => isActive(p) && p.type === 'Rtgs' && getStrictRtgsDirection(p) === 'Incoming'
       );
     }
     if (activeTab === 'outgoing') {
       return posts.filter(
-        (p) =>
-          isActive(p) &&
-          p.type === 'Rtgs' &&
-          resolveRtgsDirection(p, p._rtgsDirectionLocked) === 'Outgoing'
+        (p) => isActive(p) && p.type === 'Rtgs' && getStrictRtgsDirection(p) === 'Outgoing'
       );
     }
     return [];
@@ -1015,6 +1025,8 @@ export default function App() {
       subject: cleanSubject,
       rtgsDirection,
       rtgs_direction: rtgsDirection,
+      bank_direction: rtgsDirection,
+      rtgs_type: effectiveType === 'Rtgs' ? `${rtgsDirection} Rtgs` : '',
       rtgsSubtype:
         effectiveType === 'Rtgs'
           ? rtgsDirection === 'Outgoing'
@@ -1067,13 +1079,17 @@ export default function App() {
         ? normalizeRtgsPost(rawSaved, lockedDirectionRef.current)
         : null;
 
-      let savedPost = normalizedSaved
+      const savedPost = normalizedSaved
         ? {
             ...normalizedSaved,
             rtgsDirection:
               effectiveType === 'Rtgs' ? rtgsDirection : normalizedSaved.rtgsDirection,
             rtgs_direction:
               effectiveType === 'Rtgs' ? rtgsDirection : normalizedSaved.rtgs_direction,
+            bank_direction:
+              effectiveType === 'Rtgs' ? rtgsDirection : normalizedSaved.bank_direction,
+            rtgs_type:
+              effectiveType === 'Rtgs' ? `${rtgsDirection} Rtgs` : normalizedSaved.rtgs_type,
             _rtgsDirectionLocked: effectiveType === 'Rtgs' ? rtgsDirection : null,
             _optimistic: false,
             viewers: Array.from(
@@ -1085,14 +1101,12 @@ export default function App() {
           }
         : { ...newPost, _optimistic: false };
 
-      // Self-heal if Supabase stored Incoming on an Outgoing RTGS insert
       if (
         effectiveType === 'Rtgs' &&
-        rtgsDirection === 'Outgoing' &&
         rawSaved?.id &&
-        resolveRtgsDirection(rawSaved) !== 'Outgoing'
+        normalizeDirectionValue(rawSaved.bank_direction ?? rawSaved.rtgs_direction) !== rtgsDirection
       ) {
-        updatePostInSupabase(savedPost);
+        await updatePostInSupabase(savedPost);
       }
 
       seenAlertIdsRef.current.add(tempId);
@@ -1612,10 +1626,10 @@ export default function App() {
 
   const activePosts = posts.filter((p) => !isPostExpired(p));
   const incomingActive = activePosts.filter(
-    (p) => p.type === 'Rtgs' && resolveRtgsDirection(p, p._rtgsDirectionLocked) === 'Incoming'
+    (p) => p.type === 'Rtgs' && getStrictRtgsDirection(p) === 'Incoming'
   );
   const outgoingActive = activePosts.filter(
-    (p) => p.type === 'Rtgs' && resolveRtgsDirection(p, p._rtgsDirectionLocked) === 'Outgoing'
+    (p) => p.type === 'Rtgs' && getStrictRtgsDirection(p) === 'Outgoing'
   );
   const feedActive = activePosts.filter(
     (p) => p.type === 'Announcements' || p.type === 'Others'
