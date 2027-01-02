@@ -10,8 +10,9 @@ import EngagementAuditPanel from './components/EngagementAuditPanel.jsx';
 import SuperAdminUserCreator from './components/SuperAdminUserCreator.jsx';
 import ScreenshotGuard from './components/ScreenshotGuard.jsx';
 import { formatAnnouncementMessage } from './utils/formatAnnouncement.js';
+import { supabase } from './lib/supabase.js';
 import {
-  supabase,
+  normalizePostRow,
   loadUsersFromSupabase,
   upsertUserToSupabase,
   loadPostsFromSupabase,
@@ -350,27 +351,12 @@ export default function App() {
       .channel('branch-posts-alerts')
       .on(
         'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'posts' },
+        { event: 'INSERT', schema: 'public', table: 'bf_posts' },
         (payload) => {
           const row = payload.new;
           if (!row?.id) return;
 
-          const normalizedPost = {
-            id: row.id,
-            type: row.type || 'Announcements',
-            subject: row.subject || '',
-            rtgsDirection: row.rtgs_direction || row.rtgsDirection || null,
-            bankName: row.bank_name || row.bankName || null,
-            amount: row.amount || '',
-            author: row.author || row.author_name || 'Branch team',
-            body: row.body || '',
-            createdAt: row.created_at ? new Date(row.created_at).getTime() : Date.now(),
-            expiresAt: row.expires_at ? new Date(row.expires_at).getTime() : null,
-            reactions: row.reactions || { like: [], love: [] },
-            replies: row.replies || [],
-            viewers: row.viewers || [],
-          };
-
+          const normalizedPost = normalizePostRow(row);
           setPosts((prev) =>
             prev.some((p) => p.id === normalizedPost.id)
               ? prev
