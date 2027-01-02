@@ -74,7 +74,6 @@ function checkRateLimit(key) {
 }
 
 function isRequestAuthorized(request, url, env) {
-  // 1. Optional shared app token (recommended if set via `wrangler secret put AI_ENDPOINT_TOKEN`)
   const requiredToken = String(env.AI_ENDPOINT_TOKEN || '').trim();
   if (requiredToken) {
     const provided = String(request.headers.get('X-App-Token') || '').trim();
@@ -83,7 +82,6 @@ function isRequestAuthorized(request, url, env) {
     }
   }
 
-  // 2. Origin / Referer check for browser requests
   const origin = request.headers.get('Origin');
   const referer = request.headers.get('Referer');
   const allowedOrigins = String(env.ALLOWED_ORIGINS || '')
@@ -126,32 +124,7 @@ function buildAnnouncementPrompt(body) {
     'Output rules:',
     '- Return ONLY the final announcement text (no markdown fences, no subject labels, no commentary, no signatures).',
     '- Write warm, polished, grammatically flawless, conceptual paragraphs separated by blank lines.',
-    '- Adapt the greeting and closing naturally to the occasion (e.g., celebratory for New Year/holidays, welcoming for meetings/onboarding, action-oriented for campaigns/directives).',
-    '- Never paste the raw Subject awkwardly into a robotic line like "Please be informed regarding [Subject]".',
-    '',
-    'Style reference 1 (Welcome to meeting):',
-    'Subject: "Welcome all branch managers to meeting"',
-    'Output:',
-    'Dear All Branch Managers,',
-    '',
-    'You are all warmly welcome to today’s meeting. Your presence, active participation, and valuable contributions are highly appreciated.',
-    '',
-    'Let us have a productive and fruitful discussion focused on our priorities, challenges, and strategies for achieving better results.',
-    '',
-    'Once again, welcome everyone!',
-    '',
-    'Style reference 2 (New Year):',
-    'Subject: "Happy new year all managers"',
-    'Output:',
-    'Happy New Year, Dear Managers!',
-    '',
-    'Wishing you all a prosperous, successful, and rewarding New Year filled with good health, renewed energy, and remarkable achievements.',
-    '',
-    'May this new year bring us stronger teamwork, greater commitment, and outstanding performance as we work together toward achieving our organizational goals.',
-    '',
-    'Wishing you and your families a wonderful New Year!',
-    '',
-    'Happy New Year!',
+    '- Adapt the greeting and closing naturally to the occasion.',
     branchName ? `Branch: ${branchName}` : '',
     managerName ? `Sender: ${managerName}` : '',
     `Subject: ${subject}`,
@@ -161,9 +134,84 @@ function buildAnnouncementPrompt(body) {
     .join('\n');
 }
 
+function deriveFallbackSubject(idea) {
+  const lower = String(idea || '').toLowerCase();
+  if (/\b(expense|birr|etb|entertain|welfare|allowance)\b/.test(lower)) {
+    return 'Request for Approval of Staff Welfare Expenditure';
+  }
+  if (/\b(audit|auditor)\b/.test(lower) && /\b(handover|handing|taking over|transition)\b/.test(lower)) {
+    return 'Request for Auditor Assignment for Branch Handover';
+  }
+  if (/\b(audit|auditor)\b/.test(lower) && /\b(investigat|incident|discrepanc)\b/.test(lower)) {
+    return 'Request for Auditor Assignment for Incident Investigation';
+  }
+  return 'Official Correspondence';
+}
+
+function sanitizeLetterBodyOnly(rawBody) {
+  let text = String(rawBody || '')
+    .replace(/\r\n/g, '\n')
+    .replace(/^```[a-zA-Z]*\n?/g, '')
+    .replace(/\n?```$/g, '')
+    .trim();
+
+  const lines = text.split('\n');
+  const filtered = [];
+  let skippingHeader = true;
+  for (const line of lines) {
+    const t = line.trim();
+    if (skippingHeader) {
+      if (
+        !t ||
+        /^(ref\.?\s*no\.?|date|to|from|subject|re)\s*:/i.test(t) ||
+        /^(dear|hello|hi|greetings)\b/i.test(t)
+      ) {
+        continue;
+      }
+      skippingHeader = false;
+    }
+    if (/^(dear|hello|hi|greetings)\b[^\n]*,?\s*$/i.test(t)) continue;
+    filtered.push(line);
+  }
+
+  text = filtered.join('\n').trim();
+  text = text.replace(
+    /\n+(?:sincerely|yours\s+(?:faithfully|truly)|regards|ከሰላምታ ጋር|nagaa wajjin),?\s*[\s\S]*$/i,
+    ''
+  );
+  return text.replace(/\n{3,}/g, '\n\n').trim();
+}
+
+function parseLetterJson(rawText, fallbackIdea) {
+  const cleaned = stripMarkdownFences(rawText);
+  try {
+    const parsed = JSON.parse(cleaned);
+    const body = sanitizeLetterBodyOnly(parsed?.body || parsed?.text || '');
+    const subject = normalizeText(parsed?.subject || '', 120)
+      .replace(/^(subject|re)\s*:\s*/i, '')
+      .replace(/[.!?]+$/g, '');
+    if (body) {
+      return {
+        subject: subject || deriveFallbackSubject(fallbackIdea),
+        body,
+      };
+    }
+  } catch {
+    // Fallback if model returned plain text
+  }
+
+  const body = sanitizeLetterBodyOnly(cleaned);
+  return {
+    subject: deriveFallbackSubject(fallbackIdea),
+    body,
+  };
+}
+
 function buildLetterPrompt(body) {
-  const subject = normalizeText(body?.subject || body?.idea || '', MAX_SUBJECT_LEN);
-  const details = normalizeText(body?.note || '', MAX_NOTE_LEN);
+  const idea = normalizeText(
+    body?.note || body?.subject || body?.idea || '',
+    MAX_NOTE_LEN
+  );
   const docType = normalizeText(body?.docType || 'Official Letter to Branch', 120);
   const language = normalizeText(body?.language || 'English', 60);
   const recipientName = normalizeText(body?.recipientName || '', 160);
@@ -175,27 +223,23 @@ function buildLetterPrompt(body) {
 
   const paragraphRule =
     bodyParagraphs === 'Auto'
-      ? 'Use a well-structured number of paragraphs appropriate for the request.'
+      ? 'Use 2 to 3 crisp, well-structured paragraphs.'
       : `Write EXACTLY ${bodyParagraphs} body paragraph(s).`;
 
   return [
-    'You are a senior banking correspondence officer at Awash Bank (Ethiopia).',
-    `Write the body of a ${docType} in ${language}.`,
-    'PRIMARY RULE: Follow the user’s exact Subject and Details faithfully. Never substitute an unrelated compliance, audit-response, or generic template.',
-    'Strict formatting rules:',
-    '- Return ONLY the body paragraphs separated by blank lines.',
-    '- Do NOT include Ref. No., Date, TO/FROM blocks, Recipient address, or Subject: lines.',
-    '- Do NOT include any salutation or greeting line (no "Dear ...", no "Dear Sir/Madam,").',
-    '- Do NOT include closing sign-offs ("Sincerely,", "Yours faithfully,") or signature blocks.',
-    '- Use first-person singular ("I", "my", "me", "mine") representing the single sender on the profile; NEVER use plural "we", "us", or "our" for the writer.',
-    `- ${paragraphRule} Target a clean fit for ${pageCount} A4 page(s).`,
-    '- Do NOT invent dates, amounts, case numbers, or facts not present in the input.',
+    'You are an executive banking correspondence writer for Awash Bank (Ethiopia).',
+    'The user gives a raw core idea/context describing what the letter should achieve. Do NOT copy raw wording, typos, or draft phrasing into the Subject.',
+    'Return ONLY valid JSON with two keys: "subject" and "body" (no markdown fences).',
+    '- "subject": Concise, formal, grammatically polished executive subject line (max 10 words, Title Case, no "Subject:" prefix).',
+    `- "body": Formal letter body in ${language} for a ${docType}.`,
+    '  * Do NOT include Ref. No., Date, TO/FROM, Recipient address, "Subject:", greeting ("Dear ..."), or sign-off ("Sincerely,").',
+    '  * Use first-person singular ("I", "my", "me", "mine") for the single sender; fix grammar cleanly (e.g., "staff members" or "branch staff", never "staffs").',
+    `  * ${paragraphRule} Target a clean fit for ${pageCount} A4 page(s).`,
     recipientName ? `Recipient: ${recipientName}` : '',
     recipientAddress ? `Recipient address: ${recipientAddress}` : '',
-    branchName ? `Sender branch: ${branchName}` : '',
-    managerName ? `Sender name: ${managerName}` : '',
-    `Subject: ${subject}`,
-    details && details.toLowerCase() !== subject.toLowerCase() ? `Details: ${details}` : '',
+    branchName ? `Branch: ${branchName}` : '',
+    managerName ? `Sender: ${managerName}` : '',
+    `Core Idea & Context: ${idea}`,
   ]
     .filter(Boolean)
     .join('\n');
@@ -221,7 +265,10 @@ async function callGemini(apiKey, prompt, isLetter) {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: { temperature: isLetter ? 0.25 : 0.4 },
+            generationConfig: {
+              temperature: isLetter ? 0.25 : 0.4,
+              ...(isLetter ? { responseMimeType: 'application/json' } : {}),
+            },
           }),
         }
       );
@@ -253,7 +300,7 @@ async function callPollinations(apiKey, prompt, isLetter) {
   };
 
   const systemContent = isLetter
-    ? 'You are a senior banking correspondence officer at Awash Bank. Follow the user letter prompt literally and output clean body paragraphs only.'
+    ? 'You are a senior banking correspondence officer at Awash Bank. Return valid JSON {"subject":"...","body":"..."} only.'
     : 'You are an executive banking communications writer for Awash Bank. Output clean plain text only without markdown fences.';
 
   for (const model of POLLINATIONS_MODELS) {
@@ -334,28 +381,17 @@ export default {
         const isLetter = String(body.mode || '').toLowerCase() === 'letter';
         const prompt = buildPrompt({ ...body, subject: subject || idea, note });
         const preferred = String(body.preferredProvider || 'auto').toLowerCase();
-        const errors = [];
 
         const runGemini = async () => {
-          if (!geminiKey) {
-            errors.push('gemini: missing key');
-            return null;
-          }
+          if (!geminiKey) return null;
           const out = await callGemini(geminiKey, prompt, isLetter);
-          if (out.ok) return out;
-          errors.push(`gemini: ${out.error}`);
-          return null;
+          return out.ok ? out : null;
         };
 
         const runPollinations = async () => {
-          if (!pollinationsKey) {
-            errors.push('pollinations: missing key');
-            return null;
-          }
+          if (!pollinationsKey) return null;
           const out = await callPollinations(pollinationsKey, prompt, isLetter);
-          if (out.ok) return out;
-          errors.push(`pollinations: ${out.error}`);
-          return null;
+          return out.ok ? out : null;
         };
 
         const order =
@@ -366,6 +402,13 @@ export default {
         for (const fn of order) {
           const result = await fn();
           if (result) {
+            if (isLetter) {
+              const letter = parseLetterJson(result.text, idea);
+              return jsonResponse(
+                { subject: letter.subject, body: letter.body, text: letter.body },
+                200
+              );
+            }
             return jsonResponse({ text: result.text }, 200);
           }
         }
