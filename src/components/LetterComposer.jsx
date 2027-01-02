@@ -310,6 +310,12 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
   return (
     <div className="space-y-4">
       <style>{`
+        #awash-a4-sheet .letter-body {
+          text-align: justify;
+          text-justify: inter-word;
+          hyphens: auto;
+          overflow-wrap: break-word;
+        }
         @media print {
           body * { visibility: hidden !important; }
           #awash-a4-sheet, #awash-a4-sheet * { visibility: visible !important; }
@@ -322,6 +328,10 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
             padding: 16mm 22mm 16mm 22mm !important;
             box-shadow: none !important;
             background: #ffffff !important;
+          }
+          #awash-a4-sheet .letter-body {
+            text-align: justify !important;
+            text-justify: inter-word !important;
           }
         }
       `}</style>
@@ -692,7 +702,7 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
                 className="w-full rounded-lg border border-slate-300 p-3 text-[13.5px] leading-[1.6] text-[#111827]"
               />
             ) : (
-              <div className="whitespace-pre-wrap text-justify text-[14px] leading-[1.62] text-[#111827]">
+              <div className="letter-body whitespace-pre-line text-[14px] leading-[1.62] text-[#111827]">
                 {cleanBody ||
                   'The A4 document preview will appear here after you press Generate Letter.'}
               </div>
