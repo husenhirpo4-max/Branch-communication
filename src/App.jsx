@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import AwashHeader from './components/AwashHeader.jsx';
 import BottomNav from './components/BottomNav.jsx';
 import RtgsComposer, { buildRtgsPostText } from './components/RtgsComposer.jsx';
@@ -11,6 +11,7 @@ import SuperAdminUserCreator from './components/SuperAdminUserCreator.jsx';
 import ScreenshotGuard from './components/ScreenshotGuard.jsx';
 import { formatAnnouncementMessage } from './utils/formatAnnouncement.js';
 import {
+  supabase,
   loadUsersFromSupabase,
   upsertUserToSupabase,
   loadPostsFromSupabase,
@@ -18,12 +19,14 @@ import {
   updatePostInSupabase,
   deletePostFromSupabase,
 } from './lib/store.js';
+import { playPostAlertSound, unlockAlertSound } from './lib/alertSound.js';
 
 const STORAGE_USERS = 'bc_v32_users';
 const STORAGE_POSTS = 'bc_v32_posts';
 const STORAGE_LOGS = 'bc_v32_logs';
 const STORAGE_SESSION = 'bc_v32_session';
 const STORAGE_COMMITMENTS = 'bc_v32_commitments';
+const STORAGE_SOUND_ALERTS = 'bc_v32_sound_alerts';
 const PASSWORD_LENGTH = 4;
 const POST_TYPES = ['Announcements', 'Rtgs', 'Commitments', 'Others', 'Letters'];
 
@@ -129,6 +132,15 @@ export default function App() {
   );
   const [currentUser, setCurrentUser] = useState(() => loadJson(STORAGE_SESSION, null));
 
+  // Real-time alert banner + sound preference
+  const [liveAlert, setLiveAlert] = useState(null);
+  const [soundAlertsEnabled, setSoundAlertsEnabled] = useState(() => {
+    const saved = loadJson(STORAGE_SOUND_ALERTS, true);
+    return typeof saved === 'boolean' ? saved : true;
+  });
+  const seenAlertIdsRef = useRef(new Set());
+  const alertTimerRef = useRef(null);
+
   const [loginUsername, setLoginUsername] = useState('hussienh');
   const [loginPassword, setLoginPassword] = useState('');
   const [loginError, setLoginError] = useState('');
@@ -173,6 +185,42 @@ export default function App() {
   const [profileContact, setProfileContact] = useState('');
   const [profileBranch, setProfileBranch] = useState('Arsi Negele');
   const [profileSavedMsg, setProfileSavedMsg] = useState('');
+
+  const triggerPostAlert = ({ id, title, author, playSound = true }) => {
+    if (!id || seenAlertIdsRef.current.has(id)) return;
+    seenAlertIdsRef.current.add(id);
+
+    setLiveAlert({
+      id,
+      title: title || 'New branch update posted',
+      author: author || 'Branch team',
+    });
+
+    if (playSound && soundAlertsEnabled) {
+      playPostAlertSound();
+    }
+
+    if (alertTimerRef.current) clearTimeout(alertTimerRef.current);
+    alertTimerRef.current = setTimeout(() => {
+      setLiveAlert((prev) => (prev?.id === id ? null : prev));
+    }, 6000);
+  };
+
+  // Unlock Web Audio on first user gesture (required on iPhone Safari/Chrome)
+  useEffect(() => {
+    const onFirstGesture = () => {
+      unlockAlertSound();
+      window.removeEventListener('pointerdown', onFirstGesture);
+      window.removeEventListener('keydown', onFirstGesture);
+    };
+    window.addEventListener('pointerdown', onFirstGesture, { once: true });
+    window.addEventListener('keydown', onFirstGesture, { once: true });
+    return () => {
+      window.removeEventListener('pointerdown', onFirstGesture);
+      window.removeEventListener('keydown', onFirstGesture);
+      if (alertTimerRef.current) clearTimeout(alertTimerRef.current);
+    };
+  }, []);
 
   // Block pinch-zoom, double-tap zoom, and gesture scaling across the entire app
   useEffect(() => {
@@ -239,6 +287,10 @@ export default function App() {
   );
   useEffect(() => localStorage.setItem(STORAGE_LOGS, JSON.stringify(logs)), [logs]);
   useEffect(() => localStorage.setItem(STORAGE_SESSION, JSON.stringify(currentUser)), [currentUser]);
+  useEffect(
+    () => localStorage.setItem(STORAGE_SOUND_ALERTS, JSON.stringify(soundAlertsEnabled)),
+    [soundAlertsEnabled]
+  );
 
   useEffect(() => {
     let active = true;
@@ -279,6 +331,9 @@ export default function App() {
         });
       }
       if (remotePosts && remotePosts.length) {
+        for (const rp of remotePosts) {
+          if (rp?.id) seenAlertIdsRef.current.add(rp.id);
+        }
         setPosts(remotePosts);
       }
     })();
@@ -286,6 +341,62 @@ export default function App() {
       active = false;
     };
   }, []);
+
+  // Supabase Realtime subscription for new posts across all connected users
+  useEffect(() => {
+    if (!currentUser || !supabase?.channel) return;
+
+    const channel = supabase
+      .channel('branch-posts-alerts')
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'posts' },
+        (payload) => {
+          const row = payload.new;
+          if (!row?.id) return;
+
+          const normalizedPost = {
+            id: row.id,
+            type: row.type || 'Announcements',
+            subject: row.subject || '',
+            rtgsDirection: row.rtgs_direction || row.rtgsDirection || null,
+            bankName: row.bank_name || row.bankName || null,
+            amount: row.amount || '',
+            author: row.author || row.author_name || 'Branch team',
+            body: row.body || '',
+            createdAt: row.created_at ? new Date(row.created_at).getTime() : Date.now(),
+            expiresAt: row.expires_at ? new Date(row.expires_at).getTime() : null,
+            reactions: row.reactions || { like: [], love: [] },
+            replies: row.replies || [],
+            viewers: row.viewers || [],
+          };
+
+          setPosts((prev) =>
+            prev.some((p) => p.id === normalizedPost.id)
+              ? prev
+              : [normalizedPost, ...prev]
+          );
+
+          triggerPostAlert({
+            id: normalizedPost.id,
+            title:
+              normalizedPost.subject ||
+              (normalizedPost.type === 'Rtgs'
+                ? `New ${normalizedPost.rtgsDirection || ''} RTGS${
+                    normalizedPost.bankName ? ` · ${normalizedPost.bankName}` : ''
+                  }`
+                : `New ${normalizedPost.type} posted`),
+            author: normalizedPost.author,
+            playSound: true,
+          });
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [currentUser?.username, soundAlertsEnabled]);
 
   const isSuperAdmin =
     currentUser?.role === 'super_admin' ||
@@ -357,13 +468,19 @@ export default function App() {
 
   const addLog = (action, detail) => {
     setLogs((prev) => [
-      { id: `l-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, action, detail, actor: currentUser?.username || 'system' },
+      {
+        id: `l-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        action,
+        detail,
+        actor: currentUser?.username || 'system',
+      },
       ...prev,
     ]);
   };
 
   const handleLogin = (e) => {
     e.preventDefault();
+    unlockAlertSound();
     const normUser = loginUsername.trim().toLowerCase();
     const normPass = loginPassword.trim();
     const found = users.find(
@@ -622,6 +739,7 @@ export default function App() {
       viewers: [currentUser.username],
     };
 
+    seenAlertIdsRef.current.add(newPost.id);
     setPosts((prev) => [newPost, ...prev]);
     insertPostToSupabase(newPost);
     addLog(
@@ -1145,6 +1263,26 @@ export default function App() {
         />
       )}
 
+      {liveAlert && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed top-3 left-3 right-3 z-50 mx-auto max-w-2xl rounded-xl bg-[#26399A] px-4 py-3 text-white shadow-lg flex items-center justify-between gap-3"
+        >
+          <div className="min-w-0 text-xs">
+            <div className="font-bold truncate">{liveAlert.title}</div>
+            <div className="text-white/80 truncate">By {liveAlert.author}</div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setLiveAlert(null)}
+            className="shrink-0 rounded-lg bg-white/15 px-2.5 py-1 text-xs font-semibold hover:bg-white/25"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       <AwashHeader
         currentUser={currentUser}
         onLogout={() => setCurrentUser(null)}
@@ -1548,6 +1686,33 @@ export default function App() {
               <div className="text-xs text-slate-500">
                 @{currentUser.username} · {currentUser.role}
               </div>
+            </div>
+
+            <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-[#F5F7FB] px-3 py-2.5">
+              <div>
+                <div className="text-xs font-semibold text-slate-800">Post Alert Sound</div>
+                <div className="text-[11px] text-slate-500">
+                  Play chime when new posts arrive
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  unlockAlertSound();
+                  setSoundAlertsEnabled((prev) => {
+                    const next = !prev;
+                    if (next) playPostAlertSound();
+                    return next;
+                  });
+                }}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
+                  soundAlertsEnabled
+                    ? 'bg-[#26399A] text-white'
+                    : 'bg-slate-200 text-slate-700'
+                }`}
+              >
+                {soundAlertsEnabled ? 'On' : 'Muted'}
+              </button>
             </div>
 
             {profileSavedMsg && (
