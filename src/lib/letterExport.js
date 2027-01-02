@@ -15,10 +15,10 @@ const STAMP_CANDIDATES = [
 const A4_WIDTH_PX = 794;
 const A4_HEIGHT_PX = 1123;
 
-// +25% over 41px / 125px
-const LOGO_MAX_W_PX = 156;
-const LOGO_MAX_H_PX = 51;
-const LOGO_WORD_PT = 36;
+// +25% over 156x51 / 36pt
+const LOGO_MAX_W_PX = 195;
+const LOGO_MAX_H_PX = 64;
+const LOGO_WORD_PT = 45;
 
 export function resolveSenderProfile(user = {}) {
   if (!user || typeof user !== 'object') {
@@ -185,7 +185,6 @@ function blobToDataUrl(blob) {
   });
 }
 
-// Preserves original file encoding (HD) instead of re-encoding through canvas
 async function loadAssetAsDataUrl(candidates = []) {
   for (const rawPath of candidates) {
     const urls = [rawPath];
@@ -351,7 +350,11 @@ async function renderDirectCanvasFallback(params, logoData, stampData) {
     ctx.font = 'bold 15px "Times New Roman", Georgia, serif';
     ctx.fillText(`TO: ${params.recipientName || 'Concerned Staff'}`, padX, y);
     y += 22;
-    ctx.fillText(`FROM: ${params.senderName} (${params.senderTitle})`, padX, y);
+    ctx.fillText(
+      `FROM: ${params.senderName}${params.senderTitle ? ` (${params.senderTitle})` : ''}`,
+      padX,
+      y
+    );
     y += 28;
   } else {
     ctx.font = 'bold 15px "Times New Roman", Georgia, serif';
@@ -474,7 +477,6 @@ async function compositeAssetsOntoPng(
   const scaleX = canvas.width / A4_WIDTH_PX;
   const scaleY = canvas.height / A4_HEIGHT_PX;
 
-  // Draw logo strictly inside its measured slot so it never overlaps Ref. No.
   if (logoImg && logoRect) {
     const slotW = logoRect.width * scaleX;
     const slotH = logoRect.height * scaleY;
