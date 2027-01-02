@@ -203,29 +203,60 @@ function extractBodyBranch(body = '') {
   return match ? match[1].trim() : '';
 }
 
-export function deriveLetterSubject({ body = '', fallbackSubject = '', branchName = '' }) {
+export function deriveLetterSubject({
+  body = '',
+  fallbackSubject = '',
+  branchName = 'Arsi Negele',
+} = {}) {
   const rawBody = String(body || '');
   const text = rawBody.toLowerCase();
   const scope = extractBodyBranch(rawBody) || String(branchName || '').trim();
   const branchSuffix = scope ? ` — ${scope}` : '';
 
   if (/\bhandover\b/.test(text) && /\baudit\b/.test(text)) {
-    return `Request for Audit Support in Branch Handover${branchSuffix}`;
+    return `Request for Audit Support in Branch Handover${branchSuffix}`.slice(0, 120);
   }
   if (/\bhandover\b/.test(text)) {
-    return `Request for Branch Handover Coordination${branchSuffix}`;
+    return `Request for Branch Handover Coordination${branchSuffix}`.slice(0, 120);
   }
   if (/\b(leave|vacation|time off)\b/.test(text) && /\b(request|approval|approve)\b/.test(text)) {
-    return `Request for Leave Approval${branchSuffix}`;
+    return `Request for Leave Approval${branchSuffix}`.slice(0, 120);
   }
   if (/\b(delegate|delegating|acting)\b/.test(text)) {
-    return `Temporary Acting Delegation Notice${branchSuffix}`;
+    return `Temporary Acting Delegation Notice${branchSuffix}`.slice(0, 120);
   }
   if (/\b(discrepanc|justification)\b/.test(text)) {
-    return `Formal Justification & Corrective Action Plan${branchSuffix}`;
+    return `Formal Justification & Corrective Action Plan${branchSuffix}`.slice(0, 120);
   }
   if (/\baudit\b/.test(text) && /\b(response|findings)\b/.test(text)) {
-    return `Audit Findings Response & Compliance Update${branchSuffix}`;
+    return `Audit Findings Response & Compliance Update${branchSuffix}`.slice(0, 120);
   }
-  return (fallbackSubject || 'Official Correspondence').trim();
+
+  const explicitSubjectLine = rawBody.match(/^\s*(?:subject|re)\s*:\s*(.+)$/im);
+  if (explicitSubjectLine?.[1]) {
+    return explicitSubjectLine[1].trim().slice(0, 120);
+  }
+
+  const cleanedFallback = String(fallbackSubject || '')
+    .replace(/^(?:subject|re)\s*:\s*/i, '')
+    .replace(/^(?:Official Letter|Inter Office Memo)\s*\([^)]+\)\s*:\s*/i, '')
+    .trim();
+
+  if (cleanedFallback) {
+    return cleanedFallback.slice(0, 120);
+  }
+
+  const firstSentence = rawBody
+    .replace(/^(?:dear\s+[^,\n]+,?|to\s*:[^\n]*|from\s*:[^\n]*|sincerely,?)[\s\r\n]*/gim, '')
+    .split(/[\r\n.!?]+/)
+    .map((line) => line.trim())
+    .find(Boolean);
+
+  if (firstSentence) {
+    return firstSentence.slice(0, 120);
+  }
+
+  return scope
+    ? `Official Correspondence — ${scope}`
+    : 'Official Correspondence';
 }
