@@ -1093,6 +1093,7 @@ export default function App() {
     setIsGenerating(true);
     try {
       const generated = await formatAnnouncementMessage(raw, {
+        mode: 'announcement',
         subject: subj,
         branchName: currentUser?.branch || 'Arsi Negele',
         managerName: currentUser?.fullName || currentUser?.username || '',
@@ -1111,22 +1112,34 @@ export default function App() {
     conceptualSubject,
     language,
     docType,
+    recipientName,
+    recipientAddress,
+    bodyParagraphs,
+    pageCount,
   }) => {
-    const topic = conceptualSubject || subject || prompt;
+    const topic = String(conceptualSubject || subject || '').trim();
     const branchName = currentUser?.branch || 'Arsi Negele';
+
     const formatted = await formatAnnouncementMessage(prompt || topic, {
-      subject: `${docType} (${language}): ${topic}`,
+      mode: 'letter',
+      docType,
+      language,
+      recipientName,
+      recipientAddress,
+      bodyParagraphs,
+      pageCount,
+      subject: topic,
       branchName,
       managerName: currentUser?.fullName || currentUser?.username || '',
     });
-    const body = formatted || '';
+
+    const body = typeof formatted === 'string' ? formatted.trim() : '';
     const alignedSubject = deriveLetterSubject({
-      body,
+      body: body || prompt || '',
       fallbackSubject: subject || conceptualSubject || 'Official Correspondence',
       branchName,
     });
 
-    // Return the aligned subject alongside the generated body for callers that support objects
     return { body, subject: alignedSubject };
   };
 
@@ -1164,6 +1177,7 @@ export default function App() {
       try {
         finalBody =
           (await formatAnnouncementMessage('', {
+            mode: 'announcement',
             subject: cleanSubject,
             branchName: currentUser?.branch || 'Arsi Negele',
             managerName: currentUser?.fullName || currentUser?.username || '',
