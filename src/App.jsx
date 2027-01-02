@@ -99,6 +99,16 @@ function loadJson(key, fallback) {
   }
 }
 
+function buildAlertTitle(post) {
+  if (post?.subject) return post.subject;
+  if (post?.type === 'Rtgs') {
+    return `New ${post.rtgsDirection || ''} RTGS${
+      post.bankName ? ` · ${post.bankName}` : ''
+    }`;
+  }
+  return `New ${post.type || 'branch'} posted`;
+}
+
 export default function App() {
   const [users, setUsers] = useState(() => {
     const saved = loadJson(STORAGE_USERS, DEFAULT_USERS);
@@ -135,6 +145,7 @@ export default function App() {
 
   // Real-time alert banner + sound preference
   const [liveAlert, setLiveAlert] = useState(null);
+  const [syncNotice, setSyncNotice] = useState('');
   const [soundAlertsEnabled, setSoundAlertsEnabled] = useState(() => {
     const saved = loadJson(STORAGE_SOUND_ALERTS, true);
     return typeof saved === 'boolean' ? saved : true;
@@ -148,6 +159,7 @@ export default function App() {
 
   const seenAlertIdsRef = useRef(new Set());
   const alertTimerRef = useRef(null);
+  const isInitialPostHydrationRef = useRef(true);
 
   const [loginUsername, setLoginUsername] = useState('hussienh');
   const [loginPassword, setLoginPassword] = useState('');
@@ -342,7 +354,10 @@ export default function App() {
         for (const rp of remotePosts) {
           if (rp?.id) seenAlertIdsRef.current.add(rp.id);
         }
+        isInitialPostHydrationRef.current = false;
         setPosts(remotePosts);
+      } else {
+        isInitialPostHydrationRef.current = false;
       }
     })();
     return () => {
@@ -371,20 +386,17 @@ export default function App() {
               : [normalizedPost, ...prev]
           );
 
-          if (String(normalizedPost.author || '').toLowerCase() === String(username).toLowerCase()) {
+          if (
+            String(normalizedPost.author || '').toLowerCase() ===
+            String(username).toLowerCase()
+          ) {
             seenAlertIdsRef.current.add(normalizedPost.id);
             return;
           }
 
           triggerPostAlert({
             id: normalizedPost.id,
-            title:
-              normalizedPost.subject ||
-              (normalizedPost.type === 'Rtgs'
-                ? `New ${normalizedPost.rtgsDirection || ''} RTGS${
-                    normalizedPost.bankName ? ` · ${normalizedPost.bankName}` : ''
-                  }`
-                : `New ${normalizedPost.type} posted`),
+            title: buildAlertTitle(normalizedPost),
             author: normalizedPost.author,
             playSound: true,
           });
@@ -396,6 +408,72 @@ export default function App() {
 
     return () => {
       supabase.removeChannel(channel);
+    };
+  }, [currentUser?.username, triggerPostAlert]);
+
+  // Fallback sync on visibility change and every 25s while signed in
+  useEffect(() => {
+    const username = currentUser?.username;
+    if (!username) return;
+
+    let cancelled = false;
+
+    const syncPosts = async () => {
+      const remotePosts = await loadPostsFromSupabase();
+      if (cancelled || !Array.isArray(remotePosts) || remotePosts.length === 0) return;
+
+      const normalizedList = remotePosts.map((p) => normalizePostRow(p));
+
+      setPosts((prev) => {
+        const prevMap = new Map(prev.map((p) => [p.id, p]));
+        const merged = [];
+        for (const rp of normalizedList) {
+          if (!rp?.id) continue;
+          const existing = prevMap.get(rp.id);
+          merged.push(existing ? { ...existing, ...rp } : rp);
+          prevMap.delete(rp.id);
+        }
+        for (const leftover of prevMap.values()) {
+          merged.push(leftover);
+        }
+        return merged;
+      });
+
+      if (isInitialPostHydrationRef.current) {
+        for (const rp of normalizedList) {
+          if (rp?.id) seenAlertIdsRef.current.add(rp.id);
+        }
+        isInitialPostHydrationRef.current = false;
+        return;
+      }
+
+      for (const rp of normalizedList) {
+        if (!rp?.id || seenAlertIdsRef.current.has(rp.id)) continue;
+        if (String(rp.author || '').toLowerCase() === String(username).toLowerCase()) {
+          seenAlertIdsRef.current.add(rp.id);
+          continue;
+        }
+        triggerPostAlert({
+          id: rp.id,
+          title: buildAlertTitle(rp),
+          author: rp.author,
+          playSound: true,
+        });
+      }
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') syncPosts();
+    };
+
+    syncPosts();
+    document.addEventListener('visibilitychange', onVisibility);
+    const timer = setInterval(syncPosts, 25000);
+
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisibility);
+      clearInterval(timer);
     };
   }, [currentUser?.username, triggerPostAlert]);
 
@@ -505,6 +583,7 @@ export default function App() {
     setNewPassword('');
     setConfirmPassword('');
     setPasswordError('');
+    setSyncNotice('');
     setCurrentUser(loggedInUser);
 
     if (loggedInUser.mustChangePassword && !isAdmin) return;
@@ -740,21 +819,46 @@ export default function App() {
       viewers: [currentUser.username],
     };
 
+    setIsPublishing(true);
+    setSyncNotice('');
     seenAlertIdsRef.current.add(newPost.id);
     setPosts((prev) => [newPost, ...prev]);
-    insertPostToSupabase(newPost);
-    addLog(
-      'PUBLISH_POST',
-      `${effectiveType}${rtgsDirection ? ` (${rtgsDirection})` : ''} by ${currentUser.username}`
-    );
-    setPostBody('');
-    setAnnouncementSubject('');
-    setGenerateError('');
 
-    if (effectiveType === 'Rtgs') {
-      setActiveTab(rtgsDirection === 'Outgoing' ? 'outgoing' : 'incoming');
-    } else {
-      setActiveTab('feed');
+    try {
+      const insertResult = await insertPostToSupabase(newPost);
+      if (insertResult?.error || insertResult?.synced === false) {
+        const errMsg = insertResult?.error?.message || 'Supabase insert failed';
+        console.error('bf_posts insert failed:', insertResult?.error || insertResult);
+        setSyncNotice(`Published locally, but Supabase sync failed: ${errMsg}`);
+        addLog('PUBLISH_SYNC_ERR', `${newPost.id}: ${errMsg}`);
+        return;
+      }
+
+      addLog(
+        'PUBLISH_POST',
+        `${effectiveType}${rtgsDirection ? ` (${rtgsDirection})` : ''} by ${currentUser.username}`
+      );
+      setPostBody('');
+      setAnnouncementSubject('');
+      setGenerateError('');
+
+      // Pull fresh server state so ordering/columns match Supabase immediately
+      const remotePosts = await loadPostsFromSupabase();
+      if (Array.isArray(remotePosts) && remotePosts.length) {
+        const normalizedRemote = remotePosts.map((p) => normalizePostRow(p));
+        for (const rp of normalizedRemote) {
+          if (rp?.id) seenAlertIdsRef.current.add(rp.id);
+        }
+        setPosts(normalizedRemote);
+      }
+
+      if (effectiveType === 'Rtgs') {
+        setActiveTab(rtgsDirection === 'Outgoing' ? 'outgoing' : 'incoming');
+      } else {
+        setActiveTab('feed');
+      }
+    } finally {
+      setIsPublishing(false);
     }
   };
 
@@ -1294,6 +1398,19 @@ export default function App() {
       />
 
       <main className="mx-auto max-w-2xl px-4 py-4 space-y-4">
+        {syncNotice && (
+          <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 flex items-center justify-between gap-2">
+            <span>{syncNotice}</span>
+            <button
+              type="button"
+              onClick={() => setSyncNotice('')}
+              className="font-semibold underline shrink-0"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
         {activeTab === 'dash' && isSuperAdmin && (
           <section className="space-y-4">
             <div className="grid grid-cols-4 gap-2">
