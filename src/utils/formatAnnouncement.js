@@ -53,6 +53,20 @@ function extractAudience(primary = '') {
   };
 }
 
+function deriveConceptualFallbackSubject(text = '') {
+  const lower = String(text || '').toLowerCase();
+  if (/\b(expense|birr|etb|entertain|welfare|allowance)\b/.test(lower)) {
+    return 'Request for Approval of Staff Welfare Expenditure';
+  }
+  if (/\b(audit|auditor)\b/.test(lower) && /\b(handover|handing|taking over|transition)\b/.test(lower)) {
+    return 'Request for Auditor Assignment for Branch Handover';
+  }
+  if (/\b(audit|auditor)\b/.test(lower) && /\b(investigat|incident|discrepanc)\b/.test(lower)) {
+    return 'Request for Auditor Assignment for Incident Investigation';
+  }
+  return 'Official Correspondence';
+}
+
 function localFallback(subject = '', note = '', options = {}) {
   const cleanSubject = normalizeWhitespace(subject);
   const cleanNote = normalizeWhitespace(note);
@@ -62,31 +76,20 @@ function localFallback(subject = '', note = '', options = {}) {
   const branch = normalizeWhitespace(options.branchName || 'Arsi Negele');
   const lower = primary.toLowerCase();
 
-  // Letter-specific fallback when API is unreachable (never hijacks to audit-findings template)
   if (options.mode === 'letter' || options.docType) {
-    const topic = stripTrailingPunctuation(cleanSubject || cleanNote);
-    const isIncidentInvestigation =
-      /\b(incident|investigat|fraud|discrepanc|shortage|loss)\b/.test(lower) &&
-      /\b(audit|auditor)\b/.test(lower);
+    const topic = stripTrailingPunctuation(cleanNote || cleanSubject);
+    const isExpense = /\b(expense|birr|etb|entertain|welfare)\b/.test(lower);
 
-    if (isIncidentInvestigation) {
+    if (isExpense) {
       return [
-        `I am writing to bring to your attention a matter regarding ${topic}, which requires independent review and verification in line with Awash Bank policies and internal controls.`,
-        `I kindly request your office to assign an auditor to examine the relevant transactions, records, documents, and operational procedures surrounding this matter, establish the facts, and identify any control gaps or procedural irregularities.`,
-        `I am ready to provide all necessary documents, explanations, and supporting information to facilitate the review, and I assure you of my full cooperation throughout the process.`,
-        `I look forward to your timely confirmation and guidance for appropriate follow-up action.`,
+        `I am submitting for your approval an expenditure request based on the following branch requirement: ${topic}.`,
+        `I kindly request your authorization to proceed in accordance with Awash Bank’s expense approval procedures and supporting documentation standards, and I will ensure full accounting and record-keeping upon approval.`,
       ].join('\n\n');
     }
 
-    const noteSentence =
-      cleanSubject && cleanNote && cleanNote.toLowerCase() !== cleanSubject.toLowerCase()
-        ? ` Additional context: ${toSentenceCase(stripTrailingPunctuation(cleanNote))}.`
-        : '';
-
     return [
-      `I am writing regarding ${topic} for ${branch} Branch.${noteSentence}`,
-      `I kindly request your review of this matter and appropriate guidance or action in accordance with Awash Bank procedures.`,
-      `Thank you for your continued support and cooperation.`,
+      `I am writing regarding ${topic} for ${branch} Branch.`,
+      `I kindly request your review of this matter and appropriate guidance or action in line with Awash Bank policies.`,
     ].join('\n\n');
   }
 
@@ -222,14 +225,28 @@ export async function formatAnnouncementMessage(rawInput = '', options = {}) {
     );
 
     const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data?.text) {
+    if (!res.ok || (!data?.text && !data?.body)) {
       throw new Error(data?.error || `Request failed (${res.status})`);
     }
 
-    return cleanModelOutput(data.text);
+    if (options.mode === 'letter') {
+      return {
+        subject: normalizeWhitespace(data.subject || ''),
+        body: cleanModelOutput(data.body || data.text || ''),
+      };
+    }
+
+    return cleanModelOutput(data.text || data.body || '');
   } catch (err) {
     if (options.throwOnError) throw err;
-    return localFallback(subject, note, options);
+    const fallbackBody = localFallback(subject, note, options);
+    if (options.mode === 'letter') {
+      return {
+        subject: deriveConceptualFallbackSubject(note || subject),
+        body: fallbackBody,
+      };
+    }
+    return fallbackBody;
   }
 }
 
@@ -249,25 +266,17 @@ export function deriveLetterSubject({
   branchName = 'Arsi Negele',
 } = {}) {
   const cleanedFallback = cleanSubjectCandidate(fallbackSubject);
-  if (cleanedFallback) {
-    return cleanedFallback.slice(0, 120);
+  const wordCount = cleanedFallback ? cleanedFallback.split(/\s+/).length : 0;
+
+  // Reject raw draft sentences/ideas as subjects so AI-rewritten subjects win
+  if (cleanedFallback && wordCount <= 11 && !/\b(to be used|our staffs|i am writing|we write)\b/i.test(cleanedFallback)) {
+    return cleanedFallback.slice(0, 100);
   }
 
   const rawBody = String(body || '');
-  const explicitSubjectLine = rawBody.match(/^\s*(?:subject|re)\s*:\s*(.+)$/im);
-  if (explicitSubjectLine?.[1]) {
-    const cleanedLine = cleanSubjectCandidate(explicitSubjectLine[1]);
-    if (cleanedLine) return cleanedLine.slice(0, 120);
-  }
-
-  const firstSentence = rawBody
-    .replace(/^(?:dear\s+[^,\n]+,?|to\s*:[^\n]*|from\s*:[^\n]*|sincerely,?)[\s\r\n]*/gim, '')
-    .split(/[\r\n.!?]+/)
-    .map((line) => line.trim())
-    .find(Boolean);
-
-  if (firstSentence) {
-    return cleanSubjectCandidate(firstSentence).slice(0, 120);
+  const conceptual = deriveConceptualFallbackSubject(`${cleanedFallback} ${rawBody}`);
+  if (conceptual && conceptual !== 'Official Correspondence') {
+    return conceptual;
   }
 
   return branchName
