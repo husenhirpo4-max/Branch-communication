@@ -1098,7 +1098,11 @@ export default function App() {
         branchName: currentUser?.branch || 'Arsi Negele',
         managerName: currentUser?.fullName || currentUser?.username || '',
       });
-      if (generated) setPostBody(generated);
+      const text =
+        typeof generated === 'string'
+          ? generated
+          : String(generated?.body || generated?.text || '').trim();
+      if (text) setPostBody(text);
     } catch {
       setGenerateError('Could not generate message. Please try again.');
     } finally {
@@ -1133,10 +1137,18 @@ export default function App() {
       managerName: currentUser?.fullName || currentUser?.username || '',
     });
 
-    const body = typeof formatted === 'string' ? formatted.trim() : '';
+    const body =
+      typeof formatted === 'string'
+        ? formatted.trim()
+        : String(formatted?.body || formatted?.text || '').trim();
+    const aiSubject =
+      formatted && typeof formatted === 'object'
+        ? String(formatted.subject || '').trim()
+        : '';
+
     const alignedSubject = deriveLetterSubject({
       body: body || prompt || '',
-      fallbackSubject: subject || conceptualSubject || 'Official Correspondence',
+      fallbackSubject: aiSubject,
       branchName,
     });
 
@@ -1175,13 +1187,16 @@ export default function App() {
       setSyncNotice('');
       setGenerateError('');
       try {
+        const generated = await formatAnnouncementMessage('', {
+          mode: 'announcement',
+          subject: cleanSubject,
+          branchName: currentUser?.branch || 'Arsi Negele',
+          managerName: currentUser?.fullName || currentUser?.username || '',
+        });
         finalBody =
-          (await formatAnnouncementMessage('', {
-            mode: 'announcement',
-            subject: cleanSubject,
-            branchName: currentUser?.branch || 'Arsi Negele',
-            managerName: currentUser?.fullName || currentUser?.username || '',
-          })) || '';
+          typeof generated === 'string'
+            ? generated.trim()
+            : String(generated?.body || generated?.text || '').trim();
       } catch (err) {
         console.error('Announcement generation failed:', err);
         setGenerateError('Could not generate announcement. Please try again.');
