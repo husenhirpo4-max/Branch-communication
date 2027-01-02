@@ -19,6 +19,35 @@ const LANGUAGES = [
   { id: 'Afaan Oromo', label: 'Afaan Oromoo', sub: 'Afaan Oromo' },
 ];
 
+function buildPdfBaseName(subjectText, refNo) {
+  const cleaned = String(subjectText || '')
+    .replace(/^(subject|re)\s*:\s*/i, '')
+    .replace(/[^a-zA-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 60);
+  if (cleaned) return cleaned;
+  return String(refNo || 'Awash_Bank_Letter').replace(/\W+/g, '_');
+}
+
+function resolveLetterSubject(rawSubject, bodyText, language) {
+  const trimmed = String(rawSubject || '').trim();
+  if (trimmed) {
+    const derivedFromInput = deriveConceptualSubject(trimmed, bodyText, language);
+    return derivedFromInput || trimmed;
+  }
+
+  const fromBody = deriveConceptualSubject('', bodyText, language);
+  if (fromBody) return fromBody;
+
+  const firstLine = String(bodyText || '')
+    .split(/[\r\n.!?]+/)
+    .map((line) => line.trim())
+    .find(Boolean);
+
+  if (!firstLine) return 'Official Correspondence';
+  return firstLine.slice(0, 90);
+}
+
 export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit }) {
   const previewRef = useRef(null);
 
@@ -32,6 +61,7 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
   const [letterSubject, setLetterSubject] = useState('');
   const [bodyParagraphs, setBodyParagraphs] = useState('Auto');
   const [pageCount, setPageCount] = useState(1);
+  const [includeStamp, setIncludeStamp] = useState(true);
 
   const [generatedText, setGeneratedText] = useState('');
   const [history, setHistory] = useState([]);
@@ -48,8 +78,16 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
 
   const isMemo = docType === DOC_TYPES.INTER_OFFICE_MEMO;
   const cleanBody = useMemo(() => sanitizeLetterBody(generatedText), [generatedText]);
-  const displaySubject =
-    letterSubject || deriveConceptualSubject(subject, cleanBody, language);
+  const displaySubject = useMemo(() => {
+    if (letterSubject) return letterSubject;
+    if (!subject.trim() && !cleanBody) return '';
+    return resolveLetterSubject(subject, cleanBody, language);
+  }, [letterSubject, subject, cleanBody, language]);
+
+  const pdfFileName = useMemo(
+    () => `${buildPdfBaseName(displaySubject || subject, refNo)}.pdf`,
+    [displaySubject, subject, refNo]
+  );
 
   async function handleGenerate() {
     if (!subject.trim()) {
@@ -59,6 +97,7 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
     setLoading(true);
     setStatusMsg('');
     try {
+      const conceptualTopic = resolveLetterSubject(subject, '', language);
       const text = await generateLetterWithAI(
         {
           docType,
@@ -71,8 +110,10 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
           recipientName: recipientName.trim(),
           recipientAddress: recipientAddress.trim(),
           subject: subject.trim(),
+          conceptualSubject: conceptualTopic,
           bodyParagraphs,
           pageCount,
+          includeStamp,
         },
         onGenerateAi
       );
@@ -80,7 +121,7 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
       if (generatedText) setHistory((h) => [...h, generatedText]);
       setRedoStack([]);
       setGeneratedText(sanitized);
-      setLetterSubject(deriveConceptualSubject(subject, sanitized, language));
+      setLetterSubject(resolveLetterSubject(subject, sanitized, language));
       setIsEditing(false);
       onSaveAudit?.('LETTER_GENERATED', `${docType} (${language}) - ${refNo}`);
     } catch (err) {
@@ -112,6 +153,26 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
     setStatusMsg('Copied to clipboard.');
   }
 
+  function handleDownloadPdf() {
+    const previousTitle = document.title;
+    const baseName = buildPdfBaseName(displaySubject || subject, refNo);
+    document.title = baseName;
+
+    onSaveAudit?.(
+      'LETTER_EXPORT_PDF',
+      `${baseName}.pdf (stamp=${includeStamp ? 'ON' : 'OFF'})`
+    );
+
+    const restoreTitle = () => {
+      document.title = previousTitle;
+      window.removeEventListener('afterprint', restoreTitle);
+    };
+    window.addEventListener('afterprint', restoreTitle);
+    window.print();
+    setTimeout(restoreTitle, 1500);
+    setStatusMsg(`Print/Save PDF opened with file name: ${baseName}.pdf`);
+  }
+
   async function handleDownloadPng() {
     try {
       await exportLetterToA4Png({
@@ -126,9 +187,14 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
         senderTitle,
         senderBranch,
         footerText: footerLine,
-        filename: `${refNo.replace(/\W+/g, '_')}.png`,
+        includeStamp,
+        filename: `${buildPdfBaseName(displaySubject || subject, refNo)}.png`,
       });
-      setStatusMsg('PNG downloaded with logo & stamp.');
+      setStatusMsg(
+        includeStamp
+          ? 'PNG downloaded with logo & stamp.'
+          : 'PNG downloaded with logo (stamp omitted).'
+      );
     } catch (err) {
       setStatusMsg(err?.message || 'PNG export failed.');
     }
@@ -148,12 +214,13 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
         senderTitle,
         senderBranch,
         footerText: footerLine,
-        filename: `${refNo.replace(/\W+/g, '_')}_A4.png`,
+        includeStamp,
+        filename: `${buildPdfBaseName(displaySubject || subject, refNo)}_A4.png`,
       });
       setStatusMsg(
         mode === 'shared'
           ? 'Opened share sheet — choose Save Image / Gallery.'
-          : 'A4 PNG saved with logo & stamp.'
+          : 'A4 PNG saved.'
       );
     } catch (err) {
       if (err?.name === 'AbortError') return;
@@ -164,7 +231,7 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
   async function handleDownloadWord() {
     try {
       await exportLetterToWord({
-        title: `${docType} - ${refNo}`,
+        title: `${docType} - ${displaySubject || refNo}`,
         refNo,
         dateStr,
         docType,
@@ -176,9 +243,14 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
         senderTitle,
         senderBranch,
         footerText: footerLine,
-        filename: `${refNo.replace(/\W+/g, '_')}.doc`,
+        includeStamp,
+        filename: `${buildPdfBaseName(displaySubject || subject, refNo)}.doc`,
       });
-      setStatusMsg('Word file downloaded with logo & stamp.');
+      setStatusMsg(
+        includeStamp
+          ? 'Word file downloaded with logo & stamp.'
+          : 'Word file downloaded with logo (stamp omitted).'
+      );
     } catch (err) {
       setStatusMsg(err?.message || 'Word export failed.');
     }
@@ -188,6 +260,23 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
 
   return (
     <div className="space-y-4">
+      <style>{`
+        @media print {
+          body * { visibility: hidden !important; }
+          #awash-a4-sheet, #awash-a4-sheet * { visibility: visible !important; }
+          #awash-a4-sheet {
+            position: fixed !important;
+            inset: 0 !important;
+            width: 210mm !important;
+            min-height: 297mm !important;
+            margin: 0 auto !important;
+            padding: 16mm 22mm 16mm 22mm !important;
+            box-shadow: none !important;
+            background: #ffffff !important;
+          }
+        }
+      `}</style>
+
       {/* Document Details Card */}
       <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-4">
         <div>
@@ -289,7 +378,9 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
 
         {/* 7. Subject */}
         <div>
-          <label className="block text-xs font-semibold text-slate-700 mb-1">7. Subject</label>
+          <label className="block text-xs font-semibold text-slate-700 mb-1">
+            7. Subject (Core Idea & Context)
+          </label>
           <textarea
             rows={4}
             maxLength={1500}
@@ -305,8 +396,29 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
             }
             className="w-full rounded-xl border border-slate-300 p-3 text-sm focus:border-[#26399A] focus:outline-none"
           />
-          <div className="mt-1 text-right text-[11px] text-slate-400">{subject.length}/1500</div>
+          <div className="mt-1 flex items-center justify-between text-[11px] text-slate-500">
+            <span>
+              PDF file name: <strong className="text-[#26399A]">{pdfFileName}</strong>
+            </span>
+            <span className="text-slate-400">{subject.length}/1500</span>
+          </div>
         </div>
+
+        {/* Stamp Option */}
+        <label className="flex items-center justify-between rounded-xl border border-slate-200 bg-[#F5F7FB] px-3 py-2.5 cursor-pointer">
+          <div>
+            <div className="text-xs font-semibold text-slate-800">Bank Stamp & Signature</div>
+            <div className="text-[11px] text-slate-500">
+              Toggle whether the Awash Bank stamp appears on the letter and exports
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            checked={includeStamp}
+            onChange={(e) => setIncludeStamp(e.target.checked)}
+            className="h-4 w-4 rounded border-slate-300 text-[#26399A]"
+          />
+        </label>
 
         {/* Paragraphs & Pages */}
         {!isMemo && (
@@ -414,7 +526,15 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
           </button>
         </div>
 
-        <div className="grid grid-cols-[1fr_1fr_auto] gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-[1fr_1fr_1fr_auto] gap-2">
+          <button
+            type="button"
+            onClick={handleDownloadPdf}
+            disabled={!cleanBody && !subject.trim()}
+            className="rounded-xl bg-[#26399A] py-2 text-xs font-semibold text-white disabled:opacity-40"
+          >
+            Download PDF
+          </button>
           <button
             type="button"
             onClick={handleDownloadPng}
@@ -457,6 +577,7 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
       {/* Equal-Margin A4 Preview Matching Awash Bank Sheet */}
       <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-slate-200/70 p-3">
         <div
+          id="awash-a4-sheet"
           ref={previewRef}
           className="mx-auto flex flex-col justify-between bg-white text-[#111827] shadow-md"
           style={{
@@ -528,19 +649,21 @@ export default function LetterComposer({ currentUser, onGenerateAi, onSaveAudit 
               </div>
             )}
 
-            {/* Sign-off + Transparent Stamp/Signature aligned with Sender Block */}
+            {/* Sign-off + Optional Transparent Stamp/Signature aligned with Sender Block */}
             <div className="mt-6 text-[14px] leading-[1.4] text-[#111827]">
               <div>Sincerely,</div>
-              <div className="relative my-1.5 h-[74px] w-[190px]">
-                <img
-                  src="/banks/stamp.PNG"
-                  alt="Awash Bank Stamp and Signature"
-                  className="h-full w-auto object-contain mix-blend-multiply"
-                  onError={(e) => {
-                    e.currentTarget.style.display = 'none';
-                  }}
-                />
-              </div>
+              {includeStamp && (
+                <div className="relative my-1.5 h-[74px] w-[190px]">
+                  <img
+                    src="/banks/stamp.PNG"
+                    alt="Awash Bank Stamp and Signature"
+                    className="h-full w-auto object-contain mix-blend-multiply"
+                    onError={(e) => {
+                      e.currentTarget.style.display = 'none';
+                    }}
+                  />
+                </div>
+              )}
               {senderName && <div className="font-bold">{senderName}</div>}
               {senderTitle && <div>{senderTitle}</div>}
               {senderBranch && <div>{senderBranch}</div>}
