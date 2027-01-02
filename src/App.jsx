@@ -109,6 +109,15 @@ function buildAlertTitle(post) {
   return `New ${post.type || 'branch'} posted`;
 }
 
+function reconcilePostDirection(existing, incoming) {
+  if (incoming?.type !== 'Rtgs') return incoming?.rtgsDirection;
+  const locked = existing?._lockedDirection;
+  if (locked && incoming.rtgsDirection && incoming.rtgsDirection !== locked) {
+    return locked;
+  }
+  return incoming.rtgsDirection || locked || 'Incoming';
+}
+
 function mergeRemotePosts(prevPosts, remoteRows) {
   const normalized = (Array.isArray(remoteRows) ? remoteRows : [])
     .map((row) => normalizePostRow(row))
@@ -120,7 +129,16 @@ function mergeRemotePosts(prevPosts, remoteRows) {
 
   for (const rp of normalized) {
     const existing = prevMap.get(rp.id);
-    merged.push(existing ? { ...existing, ...rp } : rp);
+    if (existing) {
+      merged.push({
+        ...existing,
+        ...rp,
+        rtgsDirection: reconcilePostDirection(existing, rp),
+        _optimistic: false,
+      });
+    } else {
+      merged.push(rp);
+    }
   }
 
   // Keep only optimistic posts that are still in-flight and not yet in Supabase
@@ -259,8 +277,14 @@ export default function App() {
       setPosts((prev) => {
         const idx = prev.findIndex((p) => p.id === normalizedPost.id);
         if (idx >= 0) {
+          const existing = prev[idx];
           const updated = [...prev];
-          updated[idx] = { ...prev[idx], ...normalizedPost, _optimistic: false };
+          updated[idx] = {
+            ...existing,
+            ...normalizedPost,
+            rtgsDirection: reconcilePostDirection(existing, normalizedPost),
+            _optimistic: false,
+          };
           return updated;
         }
         return [normalizedPost, ...prev];
@@ -884,6 +908,7 @@ export default function App() {
       type: effectiveType,
       subject: cleanSubject,
       rtgsDirection,
+      rtgsSubtype,
       bankName,
       amount: amountValue,
       author: currentUser.username,
@@ -894,6 +919,7 @@ export default function App() {
       replies: [],
       viewers: [currentUser.username],
       _optimistic: true,
+      _lockedDirection: effectiveType === 'Rtgs' ? rtgsDirection : null,
     };
 
     setIsPublishing(true);
@@ -915,12 +941,24 @@ export default function App() {
         return;
       }
 
-      const savedPost = insertResult?.data?.id
+      const normalizedSaved = insertResult?.data?.id
+        ? normalizePostRow(insertResult.data)
+        : null;
+
+      const savedPost = normalizedSaved
         ? {
-            ...normalizePostRow(insertResult.data),
+            ...normalizedSaved,
+            rtgsDirection:
+              effectiveType === 'Rtgs' && rtgsDirection
+                ? normalizedSaved.rtgsDirection === rtgsDirection
+                  ? normalizedSaved.rtgsDirection
+                  : rtgsDirection
+                : normalizedSaved.rtgsDirection,
+            _lockedDirection: effectiveType === 'Rtgs' ? rtgsDirection : null,
+            _optimistic: false,
             viewers: Array.from(
               new Set([
-                ...(normalizePostRow(insertResult.data).viewers || []),
+                ...(normalizedSaved.viewers || []),
                 currentUser.username,
               ])
             ),
@@ -1123,7 +1161,7 @@ export default function App() {
     const cleanUsername = String(userObj.username || '').trim().toLowerCase();
     const effectiveRole =
       cleanUsername === 'hussienh'
-        ? 'super__admin'
+        ? 'super_admin'
         : userObj.role === 'super_admin'
           ? 'super_admin'
           : 'user';
