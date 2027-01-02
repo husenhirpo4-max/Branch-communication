@@ -1,5 +1,7 @@
 import { supabase } from './supabase.js';
 
+export { supabase };
+
 export const KEYS = {
   users: 'bc_v30_users',
   posts: 'bc_v30_posts',
@@ -22,6 +24,40 @@ export function writeLocal(key, value) {
   } catch {
     // ignore storage quota errors
   }
+}
+
+export function normalizePostRow(row = {}) {
+  const snap = row.author_snapshot || {};
+  const category = row.category || row.type || 'Announcements';
+  const direction =
+    row.bank_direction === 'Outgoing' || row.rtgs_type === 'Outgoing Rtgs'
+      ? 'Outgoing'
+      : 'Incoming';
+  const tsSource = row.inserted_at || row.created_at;
+
+  return {
+    id: row.id,
+    type: category,
+    subject: row.subject || snap.subject || '',
+    rtgsDirection: category === 'Rtgs' ? direction : null,
+    bankName: row.bank_name || '',
+    amount: row.amount || '',
+    author: row.author_username || row.author || 'hussienh',
+    body: row.content || row.body || '',
+    createdAt: tsSource ? new Date(tsSource).getTime() : Date.now(),
+    expiresAt: row.expires_at
+      ? new Date(row.expires_at).getTime()
+      : Date.now() + 7 * 24 * 3600 * 1000,
+    reactions:
+      row.reactions && typeof row.reactions === 'object'
+        ? {
+            like: Array.isArray(row.reactions.like) ? row.reactions.like : [],
+            love: Array.isArray(row.reactions.love) ? row.reactions.love : [],
+          }
+        : { like: [], love: [] },
+    replies: Array.isArray(row.replies) ? row.replies : [],
+    viewers: Array.isArray(snap.viewers) ? snap.viewers : [],
+  };
 }
 
 export async function loadUsersFromSupabase() {
@@ -137,35 +173,7 @@ export async function loadPostsFromSupabase() {
       .order('inserted_at', { ascending: false })
       .limit(150);
     if (error || !Array.isArray(data)) return null;
-    return data.map((row) => {
-      const snap = row.author_snapshot || {};
-      const direction =
-        row.bank_direction === 'Outgoing' || row.rtgs_type === 'Outgoing Rtgs'
-          ? 'Outgoing'
-          : 'Incoming';
-      return {
-        id: row.id,
-        type: row.category || 'Announcements',
-        rtgsDirection: row.category === 'Rtgs' ? direction : null,
-        bankName: row.bank_name || '',
-        amount: row.amount || '',
-        author: row.author_username || 'hussienh',
-        body: row.content || '',
-        createdAt: row.inserted_at ? new Date(row.inserted_at).getTime() : Date.now(),
-        expiresAt: row.expires_at
-          ? new Date(row.expires_at).getTime()
-          : Date.now() + 7 * 24 * 3600 * 1000,
-        reactions:
-          row.reactions && typeof row.reactions === 'object'
-            ? {
-                like: Array.isArray(row.reactions.like) ? row.reactions.like : [],
-                love: Array.isArray(row.reactions.love) ? row.reactions.love : [],
-              }
-            : { like: [], love: [] },
-        replies: Array.isArray(row.replies) ? row.replies : [],
-        viewers: Array.isArray(snap.viewers) ? snap.viewers : [],
-      };
-    });
+    return data.map(normalizePostRow);
   } catch {
     return null;
   }
@@ -182,7 +190,10 @@ export async function insertPostToSupabase(post) {
       amount: post.amount || '',
       content: post.body || '',
       author_username: post.author || 'hussienh',
-      author_snapshot: { viewers: post.viewers || [] },
+      author_snapshot: {
+        viewers: post.viewers || [],
+        subject: post.subject || '',
+      },
       expires_at: post.expiresAt ? new Date(post.expiresAt).toISOString() : null,
       reactions: post.reactions || { like: [], love: [] },
       replies: post.replies || [],
@@ -204,7 +215,10 @@ export async function updatePostInSupabase(post) {
         content: post.body,
         reactions: post.reactions || { like: [], love: [] },
         replies: post.replies || [],
-        author_snapshot: { viewers: post.viewers || [] },
+        author_snapshot: {
+          viewers: post.viewers || [],
+          subject: post.subject || '',
+        },
       })
       .eq('id', post.id);
     return { synced: !error, error };
