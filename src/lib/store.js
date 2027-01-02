@@ -147,7 +147,6 @@ export async function upsertUserToSupabase(user) {
       return { synced: true, data: primary.data, error: null };
     }
 
-    // Fallback if the `must_change_password` column has not been added to `bf_users` yet
     const retry = await supabase
       .from('bf_users')
       .upsert(baseRow, { onConflict: 'username' })
@@ -180,7 +179,7 @@ export async function loadPostsFromSupabase() {
 }
 
 export async function insertPostToSupabase(post) {
-  if (!supabase) return { synced: false };
+  if (!supabase) return { synced: false, data: null, error: new Error('Supabase client not initialized') };
   try {
     const payload = {
       category: post.type,
@@ -202,7 +201,7 @@ export async function insertPostToSupabase(post) {
     const { data, error } = await supabase.from('bf_posts').insert(payload).select('*').single();
     return { synced: !error, data, error };
   } catch (error) {
-    return { synced: false, error };
+    return { synced: false, data: null, error };
   }
 }
 
