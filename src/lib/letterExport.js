@@ -15,7 +15,6 @@ const STAMP_CANDIDATES = [
 const A4_WIDTH_PX = 794;
 const A4_HEIGHT_PX = 1123;
 
-// +25% over 156x51 / 36pt
 const LOGO_MAX_W_PX = 195;
 const LOGO_MAX_H_PX = 64;
 const LOGO_WORD_PT = 45;
@@ -24,12 +23,17 @@ export function resolveSenderProfile(user = {}) {
   if (!user || typeof user !== 'object') {
     return { senderName: '', senderTitle: '', senderBranch: '' };
   }
+
   const senderName = String(
     user.fullName || user.name || user.displayName || ''
   ).trim();
-  const senderTitle = String(
-    user.position || user.roleTitle || user.jobTitle || user.title || ''
-  ).trim();
+
+  // Prefer explicit position/title fields; if clearTitleFlag is set, never fall back
+  const rawTitle = user.clearTitle
+    ? ''
+    : user.position ?? user.roleTitle ?? user.jobTitle ?? user.title ?? '';
+  const senderTitle = String(rawTitle || '').trim();
+
   const senderBranch = String(
     user.branch || user.branchName || user.unit || user.department || ''
   ).trim();
@@ -65,11 +69,26 @@ export function buildProfileFooter(user = {}) {
     : 'South Region · Awash Bank s.c · Arsi Negele · Tel: 0916820186 · Email: hussienh@awashbank.com · Addis Hawassa Road';
 }
 
+function extractScopeLabel(combined = '') {
+  const areaMatch = combined.match(/\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?\s+Area)\b/);
+  if (areaMatch) return areaMatch[1].trim();
+
+  const branchMatch = combined.match(/\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?\s+Branch)\b/);
+  if (branchMatch) return branchMatch[1].trim();
+
+  const regionMatch = combined.match(/\b((?:South|North|East|West|Central|Addis)\s+Region)\b/i);
+  if (regionMatch) return regionMatch[1].replace(/\b\w/g, (c) => c.toUpperCase());
+
+  return '';
+}
+
 export function deriveConceptualSubject(rawSubject = '', bodyText = '', language = 'English') {
   const combined = `${rawSubject || ''} ${bodyText || ''}`.replace(/\s+/g, ' ').trim();
   if (!combined) return '';
 
   const lower = combined.toLowerCase();
+  const scope = extractScopeLabel(combined);
+  const withScope = (base) => (scope ? `${base} — ${scope}` : base);
 
   const delegateMatch = combined.match(
     /\b(?:delegate|delegating|acting\s+for)\s+((?:ato|w\/ro|wozero|obbo|aadde|dr\.?|mr\.?|ms\.?)\s+[a-z]+(?:\s+[a-z]+){0,2})/i
@@ -85,8 +104,11 @@ export function deriveConceptualSubject(rawSubject = '', bodyText = '', language
     if (lower.includes('delegate') || lower.includes('ውክልና') || lower.includes('ተወካይ')) {
       return delegateName ? `የጊዜያዊ ውክልና ማሳወቂያ (${delegateName})` : 'የጊዜያዊ ውክልና ማሳወቂያ';
     }
+    if (lower.includes('discrepanc') || lower.includes('justification') || lower.includes('audit')) {
+      return 'የልዩነት ማብራሪያ እና የማስተካከያ እርምጃ ሪፖርት';
+    }
     if (lower.includes('leave') || lower.includes('absence') || lower.includes('ፈቃድ')) {
-      return 'ከቢሮ ለጊዜው ስለመវጣት ማሳወቂያ';
+      return 'ከቢሮ ለጊዜው ስለመውጣት ማሳወቂያ';
     }
     if (lower.includes('loan') || lower.includes('mortgage') || lower.includes('ብድር')) {
       return 'የብድር ጥያቄ እና ክትትል';
@@ -100,7 +122,10 @@ export function deriveConceptualSubject(rawSubject = '', bodyText = '', language
     if (lower.includes('delegate') || lower.includes('bakka bu')) {
       return delegateName
         ? `Beeksisa Bakka Bu'ummaa Yeroo (${delegateName})`
-        : `Beeksisa Bakka Bu'ummaa Yeroo`;
+        : 'Beeksisa Bakka Bu\'ummaa Yeroo';
+    }
+    if (lower.includes('discrepanc') || lower.includes('justification') || lower.includes('audit')) {
+      return 'Ibsa Garaagarummaa fi Karoora Sirreeffamaa';
     }
     if (lower.includes('loan') || lower.includes('mortgage') || lower.includes('liqii')) {
       return 'Gaaffii fi Hordoffii Liqii';
@@ -111,27 +136,37 @@ export function deriveConceptualSubject(rawSubject = '', bodyText = '', language
   }
 
   if (lower.includes('delegate') || lower.includes('delegating') || lower.includes('acting')) {
-    return delegateName
-      ? `Acting Delegation Notice (${delegateName})`
-      : 'Acting Delegation During Branch Absence';
+    const base = delegateName
+      ? `Temporary Acting Delegation Notice (${delegateName})`
+      : 'Temporary Acting Delegation Notice';
+    return withScope(base);
   }
+
+  if (
+    lower.includes('discrepanc') ||
+    lower.includes('justification') ||
+    (lower.includes('audit') && lower.includes('corrective'))
+  ) {
+    return withScope('Formal Justification & Corrective Action Plan for Discrepancies');
+  }
+
   if (lower.includes('out of office') || lower.includes('leave') || lower.includes('absence')) {
-    return 'Notification of Temporary Absence';
+    return withScope('Formal Notice of Temporary Absence & Continuity Plan');
   }
   if (lower.includes('mortgage')) {
-    return 'Request for Mortgage Loan Follow-Up';
+    return withScope('Mortgage Loan Follow-Up & Approval Request');
   }
   if (lower.includes('loan') || lower.includes('credit')) {
-    return 'Credit Facility Review Request';
+    return withScope('Credit Facility Review & Action Request');
   }
   if (lower.includes('security') || lower.includes('insecurity')) {
-    return 'Community Security Status Update';
+    return withScope('Urgent Security Assessment & Mitigation Update');
   }
   if (lower.includes('deposit') || lower.includes('mobilization')) {
-    return 'Deposit Mobilization Progress Update';
+    return withScope('Deposit Mobilization Performance & Target Update');
   }
   if (lower.includes('audit') || lower.includes('compliance')) {
-    return 'Compliance & Audit Follow-Up';
+    return withScope('Audit Findings Response & Compliance Action Update');
   }
 
   const stripped = (rawSubject || combined)
@@ -149,13 +184,17 @@ export function deriveConceptualSubject(rawSubject = '', bodyText = '', language
   ]);
   const words = stripped.split(/\s+/).filter(Boolean);
   const filtered = words.filter((w) => !stop.has(w.toLowerCase()));
-  const chosen = (filtered.length >= 3 ? filtered : words).slice(0, 6);
+  const chosen = (filtered.length >= 3 ? filtered : words).slice(0, 7);
 
-  return chosen
+  const headline = chosen
     .map((w, idx) =>
       idx === 0 || w.length > 3 ? w.charAt(0).toUpperCase() + w.slice(1) : w.toLowerCase()
     )
     .join(' ');
+
+  return scope && !headline.toLowerCase().includes(scope.toLowerCase())
+    ? `${headline} — ${scope}`
+    : headline;
 }
 
 async function loadImageElement(src) {
