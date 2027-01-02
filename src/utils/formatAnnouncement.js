@@ -195,3 +195,37 @@ export async function formatAnnouncementMessage(rawInput = '', options = {}) {
     return localFallback(subject, note);
   }
 }
+
+function extractBodyBranch(body = '') {
+  const match = String(body || '').match(
+    /\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?\s+Branch)\b/
+  );
+  return match ? match[1].trim() : '';
+}
+
+export function deriveLetterSubject({ body = '', fallbackSubject = '', branchName = '' }) {
+  const rawBody = String(body || '');
+  const text = rawBody.toLowerCase();
+  const scope = extractBodyBranch(rawBody) || String(branchName || '').trim();
+  const branchSuffix = scope ? ` — ${scope}` : '';
+
+  if (/\bhandover\b/.test(text) && /\baudit\b/.test(text)) {
+    return `Request for Audit Support in Branch Handover${branchSuffix}`;
+  }
+  if (/\bhandover\b/.test(text)) {
+    return `Request for Branch Handover Coordination${branchSuffix}`;
+  }
+  if (/\b(leave|vacation|time off)\b/.test(text) && /\b(request|approval|approve)\b/.test(text)) {
+    return `Request for Leave Approval${branchSuffix}`;
+  }
+  if (/\b(delegate|delegating|acting)\b/.test(text)) {
+    return `Temporary Acting Delegation Notice${branchSuffix}`;
+  }
+  if (/\b(discrepanc|justification)\b/.test(text)) {
+    return `Formal Justification & Corrective Action Plan${branchSuffix}`;
+  }
+  if (/\baudit\b/.test(text) && /\b(response|findings)\b/.test(text)) {
+    return `Audit Findings Response & Compliance Update${branchSuffix}`;
+  }
+  return (fallbackSubject || 'Official Correspondence').trim();
+}
